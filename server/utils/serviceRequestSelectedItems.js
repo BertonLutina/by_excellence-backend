@@ -43,7 +43,7 @@ async function validateAndNormalizeSelectedItems(providerId, rawItems) {
 
   const placeholders = ids.map(() => '?').join(', ');
   const rows = await executeSQL(
-    `SELECT id, provider_id, item_type, title, price, price_type, is_active
+    `SELECT id, provider_id, item_type, title, price, price_type, unit, is_active
      FROM service_items
      WHERE id IN (${placeholders})`,
     ids
@@ -70,10 +70,19 @@ async function validateAndNormalizeSelectedItems(providerId, rawItems) {
       quantity: qtyById.get(id) || 1,
       unit_price: row.price != null ? Number(row.price) : null,
       price_type: row.price_type || 'fixed',
+      unit: row.item_type === 'good' ? null : row.unit || null,
     });
   }
 
   return { items: normalized, error: null };
+}
+
+// Unité de facturation (service_items.unit) : vide = forfait pour toute la prestation.
+const BILLING_UNIT_LABELS = { hour: '/h', day: '/jour', week: '/semaine', month: '/mois', person: '/personne' };
+
+function priceUnitLabel(it) {
+  if (it.price_type === 'hourly') return '/h';
+  return BILLING_UNIT_LABELS[it.unit] || '';
 }
 
 function buildDescriptionFromSelectedItems(items, userNotes = '') {
@@ -86,7 +95,7 @@ function buildDescriptionFromSelectedItems(items, userNotes = '') {
           : 'Service';
     const price =
       it.unit_price != null && it.price_type !== 'on_quote'
-        ? ` — ${it.unit_price}€${it.price_type === 'hourly' ? '/h' : ''}`
+        ? ` — ${it.unit_price}€${priceUnitLabel(it)}`
         : it.price_type === 'on_quote'
           ? ' — sur devis'
           : '';

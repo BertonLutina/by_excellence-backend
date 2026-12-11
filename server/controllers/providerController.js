@@ -1,6 +1,6 @@
 const Provider = require('../models/Provider');
 const { PortfolioImagesParseError } = require('../utils/portfolioImages');
-const { normalizeImageCrop } = require('../utils/imageCrop');
+const { normalizeImageCrop, normalizeImagePosition } = require('../utils/imageCrop');
 const { serializeProviderRow, serializeProviderRows } = require('../utils/serializeProvider');
 const { searchProviders } = require('../discovery/search');
 const {
@@ -10,6 +10,7 @@ const {
 const { isValidPremiumCommissionPercent } = require('../utils/commission');
 const { assertProviderCanBeActivated } = require('../utils/providerTaxIds');
 const { sendProviderVatReminder } = require('../services/providerVatReminderService');
+const { syncTeamWithStructure } = require('../services/providerTeamService');
 
 const ACTIVITY_TYPES = new Set(['service', 'goods', 'both']);
 
@@ -71,6 +72,16 @@ function normalizeProviderPayload(body = {}, req = null) {
     data.suggested_category_name = String(data.suggested_category_name).trim().slice(0, 150);
   }
 
+  // BCE/KBO is stored as digits only (column is short); VAT is trimmed/uppercased.
+  if (Object.prototype.hasOwnProperty.call(data, 'siret') && data.siret != null) {
+    const digits = String(data.siret).replace(/\D/g, '').slice(0, 14);
+    data.siret = digits || null;
+  }
+  if (Object.prototype.hasOwnProperty.call(data, 'vat_number') && data.vat_number != null) {
+    const vat = String(data.vat_number).replace(/\s/g, '').toUpperCase();
+    data.vat_number = vat || null;
+  }
+
   for (const field of ['photo_crop', 'banner_crop']) {
     if (!Object.prototype.hasOwnProperty.call(data, field)) continue;
     const parsed = normalizeImageCrop(data[field]);
@@ -78,6 +89,14 @@ function normalizeProviderPayload(body = {}, req = null) {
       return { ok: false, message: `${field} must stay inside the image` };
     }
     data[field] = parsed.value;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(data, 'banner_position')) {
+    const parsed = normalizeImagePosition(data.banner_position);
+    if (!parsed.ok) {
+      return { ok: false, message: 'banner_position must be {x, y} between 0 and 100' };
+    }
+    data.banner_position = parsed.value;
   }
 
   // Status transitions to "active" go through updateStatus (tax-ID checks).
@@ -265,8 +284,14 @@ module.exports = {
       if (!struct.ok) return res.status(400).json({ error: struct.message });
 
       const updateData = { ...normalized.data, ...struct.data };
-      const nextStatus = updateData.status !== undefined ? updateData.status : existing.status;
-      if (nextStatus === 'active') {
+      // Tax IDs are only required when *becoming* active (or via updateStatus).
+      // Applying the gate on every edit blocked saving TVA/BCE for already-active
+      // providers (and any profile save while one of the two was still empty).
+      const becomingActive =
+        Object.prototype.hasOwnProperty.call(updateData, 'status') &&
+        updateData.status === 'active' &&
+        existing.status !== 'active';
+      if (becomingActive) {
         const gate = assertProviderCanBeActivated({ ...existing, ...updateData });
         if (!gate.ok) {
           return res.status(422).json({
@@ -279,6 +304,13 @@ module.exports = {
 
       const row = await Provider.update(req.params.id, updateData);
       if (!row) return res.status(404).json({ error: 'Not found' });
+      // Seul(e) ↔ Équipe : les membres sont archivés (jamais supprimés) ou restaurés.
+      const nextStructure = struct.data.structure_type;
+      if (nextStructure && nextStructure !== (existing.structure_type || 'solo')) {
+        await syncTeamWithStructure(existing.id, nextStructure).catch((e) => {
+          console.warn('[provider] team sync failed:', e.message);
+        });
+      }
       return res.json(serializeProviderRow(row));
     } catch (err) {
       if (err instanceof PortfolioImagesParseError) {

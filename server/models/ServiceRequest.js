@@ -20,6 +20,9 @@ const COLUMNS = [
   'partnership_id',
   'preferred_date',
   'budget',
+  'event_type',
+  'guest_count',
+  'event_location',
   'status',
   'confirmed_date',
   'admin_notes',
@@ -69,6 +72,9 @@ class ServiceRequest extends BaseModel {
     this.partnership_id = body?.partnership_id;
     this.preferred_date = body?.preferred_date;
     this.budget = body?.budget;
+    this.event_type = body?.event_type;
+    this.guest_count = body?.guest_count;
+    this.event_location = body?.event_location;
     this.status = body?.status;
     this.confirmed_date = body?.confirmed_date;
     this.admin_notes = body?.admin_notes;

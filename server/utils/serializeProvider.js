@@ -1,4 +1,4 @@
-const { parseStoredImageCrop } = require('./imageCrop');
+const { parseStoredImageCrop, parseStoredImagePosition } = require('./imageCrop');
 const { parseStoredSocialReels } = require('./socialReels');
 
 /**
@@ -35,6 +35,9 @@ function serializeProviderRow(row) {
   }
   if (Object.prototype.hasOwnProperty.call(o, 'photo_crop')) o.photo_crop = parseStoredImageCrop(o.photo_crop);
   if (Object.prototype.hasOwnProperty.call(o, 'banner_crop')) o.banner_crop = parseStoredImageCrop(o.banner_crop);
+  if (Object.prototype.hasOwnProperty.call(o, 'banner_position')) {
+    o.banner_position = parseStoredImagePosition(o.banner_position);
+  }
   return o;
 }
 

@@ -98,6 +98,7 @@ mountSafe('/api/admins', './server/routes/admins');
 mountSafe('/api/service-categories', './server/routes/serviceCategories');
 mountSafe('/api/providers', './server/routes/providers');
 mountSafe('/api/provider-partnerships', './server/routes/providerPartnerships');
+mountSafe('/api/provider-team', './server/routes/providerTeam');
 mountSafe('/api/service-requests', './server/routes/serviceRequests');
 const offerRespondRoutes = require('./server/routes/offerRespond');
 app.use('/api/offers', offerRespondRoutes);

@@ -7,7 +7,7 @@ const { bindSocialReels, coerceSocialReels, filterSocialReelsByProfileLinks } = 
 const TABLE = 'providers';
 const COLUMNS = [
   'id', 'user_id', 'display_name', 'profession', 'bio', 'photo_url', 'banner_url',
-  'photo_original_url', 'banner_original_url', 'photo_crop', 'banner_crop',
+  'photo_original_url', 'banner_original_url', 'photo_crop', 'banner_crop', 'banner_position',
   'city', 'phone', 'lat', 'lng', 'category_id',
   'activity_type', 'suggested_category_name', 'suggested_category_type',
   'price_from', 'provider_tier', 'premium_commission_percent', 'portfolio_images', 'career_highlights', 'is_verified', 'rating', 'review_count', 'status', 'company_name', 'structure_type', 'worker_count', 'siret', 'vat_number',
@@ -17,7 +17,7 @@ const COLUMNS = [
   'access', 'status_verification', 'created_at', 'updated_date',
 ];
 
-const SOCIAL_PROFILE_KEYS = ['tiktok_url', 'instagram_url', 'facebook_url', 'youtube_url'];
+const SOCIAL_PROFILE_KEYS = ['tiktok_url', 'instagram_url', 'facebook_url', 'linkedin_url', 'youtube_url'];
 
 class Provider extends BaseModel {
   constructor(body = {}) {
@@ -36,6 +36,9 @@ class Provider extends BaseModel {
     }
     if (body && Object.prototype.hasOwnProperty.call(body, 'banner_crop')) {
       this.banner_crop = bindJsonDocument(body.banner_crop);
+    }
+    if (body && Object.prototype.hasOwnProperty.call(body, 'banner_position')) {
+      this.banner_position = bindJsonDocument(body.banner_position);
     }
     this.city = body?.city;
     this.phone = body?.phone;

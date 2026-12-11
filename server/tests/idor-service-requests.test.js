@@ -324,3 +324,47 @@ test('service-requests DELETE /:id : un admin → 200', async (t) => {
   assert.equal(res.statusCode, 200);
   assert.equal(deleteCalled, true);
 });
+
+test('service-requests POST : les détails d\'événement sont normalisés côté serveur', async (t) => {
+  let created = null;
+  withStubs(t, [ServiceRequest, {
+    create: async (data) => { created = data; return { id: 99, ...data }; },
+  }]);
+  routeSql(...ENRICH_ROUTES);
+  const req = {
+    user: { id: 7, role: 'client', full_name: 'Awa' },
+    headers: {},
+    body: {
+      is_open_request: true,
+      service_description: 'Traiteur pour un mariage',
+      event_type: 'wedding',
+      guest_count: '120',
+      event_location: '  Bruxelles  ',
+    },
+  };
+  const res = createMockRes();
+  await serviceRequestController.create(req, res);
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  assert.equal(created.event_type, 'wedding');
+  assert.equal(created.guest_count, 120);
+  assert.equal(created.event_location, 'Bruxelles');
+});
+
+test('service-requests POST : un type d\'événement inconnu est ignoré', async (t) => {
+  let created = null;
+  withStubs(t, [ServiceRequest, {
+    create: async (data) => { created = data; return { id: 100, ...data }; },
+  }]);
+  routeSql(...ENRICH_ROUTES);
+  const req = {
+    user: { id: 7, role: 'client', full_name: 'Awa' },
+    headers: {},
+    body: { is_open_request: true, service_description: 'Besoin', event_type: 'hack', guest_count: 'abc' },
+  };
+  const res = createMockRes();
+  await serviceRequestController.create(req, res);
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  assert.equal(created.event_type, null);
+  assert.equal(created.guest_count, null);
+  assert.equal(created.event_location, null);
+});

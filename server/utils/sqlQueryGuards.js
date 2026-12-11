@@ -27,7 +27,9 @@ function sanitizeFilters(filters, allowedColumns) {
   for (const [k, v] of Object.entries(filters || {})) {
     if (v === undefined || v === null) continue;
     if (!isSafeSqlIdentifier(k) || !allow.has(k)) continue;
-    out[k] = v;
+    // Query strings carry booleans as "true"/"false"; MySQL would compare
+    // TINYINT 1 = 'true' (→ 0) and silently match nothing.
+    out[k] = v === 'true' || v === true ? 1 : v === 'false' || v === false ? 0 : v;
   }
   return out;
 }

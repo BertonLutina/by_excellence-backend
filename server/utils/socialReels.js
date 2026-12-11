@@ -1,23 +1,33 @@
 const { coercePortfolioImages, bindJsonDocument, PortfolioImagesParseError } = require('./portfolioImages');
 
-const MAX_REELS_PER_PLATFORM = 8;
-const MAX_URL_LENGTH = 500;
-const PLATFORMS = ['tiktok', 'instagram', 'facebook', 'youtube'];
+const MAX_REELS_PER_PLATFORM = 4;
+const MAX_URL_LENGTH = 2000;
+const PLATFORMS = ['instagram', 'tiktok', 'facebook'];
 
 const EMPTY_SOCIAL_REELS = Object.freeze({
-  tiktok: [],
   instagram: [],
+  tiktok: [],
   facebook: [],
-  youtube: [],
 });
 
 function emptySocialReels() {
   return {
-    tiktok: [],
     instagram: [],
+    tiktok: [],
     facebook: [],
-    youtube: [],
   };
+}
+
+/**
+ * VARCHAR(255) / TINYTEXT fit one reel URL and reject the rest.
+ * JSON and MariaDB's LONGTEXT alias already hold eight per platform.
+ */
+function socialReelsStorageNeedsJson(columnType) {
+  if (!columnType) return false;
+  const type = String(columnType).toLowerCase().trim();
+  if (type === 'json' || type.startsWith('json')) return false;
+  if (type === 'longtext' || type === 'mediumtext') return false;
+  return true;
 }
 
 function normalizeReelUrl(raw) {
@@ -35,7 +45,34 @@ function normalizeReelUrl(raw) {
   return href;
 }
 
-function coerceUrlList(value) {
+/**
+ * Reel links only. Profile pages, Instagram posts, Facebook videos and
+ * LinkedIn posts (which carry comments) are rejected.
+ */
+function isReelUrl(platform, href) {
+  let url;
+  try {
+    url = new URL(href);
+  } catch {
+    return false;
+  }
+  const host = url.hostname.replace(/^www\./, '').toLowerCase();
+  const path = url.pathname;
+  if (platform === 'instagram') {
+    return host === 'instagram.com' && /\/reel\/[^/]+/i.test(path);
+  }
+  if (platform === 'tiktok') {
+    if (host === 'vm.tiktok.com' || host === 'vt.tiktok.com') return path.length > 1;
+    return host.endsWith('tiktok.com') && /\/video\/\d+/.test(path);
+  }
+  if (platform === 'facebook') {
+    return (host === 'facebook.com' || host.endsWith('.facebook.com'))
+      && (/\/reel\/\d+/i.test(path) || /\/share\/r\/[^/]+/i.test(path));
+  }
+  return false;
+}
+
+function coerceUrlList(platform, value) {
   if (value == null) return [];
   const parsed = Array.isArray(value) ? value : coercePortfolioImages(value);
   if (!Array.isArray(parsed)) return [];
@@ -43,7 +80,7 @@ function coerceUrlList(value) {
   const seen = new Set();
   for (const item of parsed) {
     const url = normalizeReelUrl(item);
-    if (!url || seen.has(url)) continue;
+    if (!url || !isReelUrl(platform, url) || seen.has(url)) continue;
     seen.add(url);
     out.push(url);
     if (out.length >= MAX_REELS_PER_PLATFORM) break;
@@ -69,24 +106,18 @@ function coerceSocialReels(value) {
 
   const out = emptySocialReels();
   for (const platform of PLATFORMS) {
-    out[platform] = coerceUrlList(parsed[platform]);
+    out[platform] = coerceUrlList(platform, parsed[platform]);
   }
   return out;
 }
 
 /**
- * Keep reel slots only for platforms that still have a profile URL.
- * Called when both social_reels and profile URLs are present on update.
+ * Reel URLs are kept even when the matching profile link is empty,
+ * so TikTok and Facebook reels can be saved from the form.
+ * Non-reel links are dropped by coerceSocialReels.
  */
-function filterSocialReelsByProfileLinks(reels, profile = {}) {
-  const base = coerceSocialReels(reels) || emptySocialReels();
-  const out = emptySocialReels();
-  const has = (key) => Boolean(String(profile[key] || '').trim());
-  if (has('tiktok_url')) out.tiktok = base.tiktok;
-  if (has('instagram_url')) out.instagram = base.instagram;
-  if (has('facebook_url')) out.facebook = base.facebook;
-  if (has('youtube_url')) out.youtube = base.youtube;
-  return out;
+function filterSocialReelsByProfileLinks(reels) {
+  return coerceSocialReels(reels) || emptySocialReels();
 }
 
 function bindSocialReels(value) {
@@ -103,9 +134,11 @@ module.exports = {
   MAX_REELS_PER_PLATFORM,
   MAX_URL_LENGTH,
   PLATFORMS,
+  socialReelsStorageNeedsJson,
   EMPTY_SOCIAL_REELS,
   emptySocialReels,
   normalizeReelUrl,
+  isReelUrl,
   coerceSocialReels,
   filterSocialReelsByProfileLinks,
   bindSocialReels,

@@ -37,3 +37,9 @@ test('resolveSortColumn falls back when invalid', () => {
   const r = resolveSortColumn('-hack;drop', 'ASC', cols, ['rating', 'id']);
   assert.equal(r.sortCol, 'rating');
 });
+
+test('sanitizeFilters coerces "true"/"false" query strings to 1/0 for TINYINT columns', () => {
+  const cols = ['status', 'is_verified', 'is_featured'];
+  const out = sanitizeFilters({ status: 'active', is_verified: 'true', is_featured: 'false' }, cols);
+  assert.deepEqual(out, { status: 'active', is_verified: 1, is_featured: 0 });
+});

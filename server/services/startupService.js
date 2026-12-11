@@ -1,5 +1,6 @@
 const { executeSQL } = require('../db/db');
 const { getStripe } = require('../utils/stripeClient');
+const { socialReelsStorageNeedsJson } = require('../utils/socialReels');
 const { FRONTEND_ORIGIN, APP_URL } = require('../../constants/constant');
 
 // Each migration: { table, column, ddl } — ddl is the column definition
@@ -43,6 +44,9 @@ const MIGRATIONS = [
   { table: 'service_items', column: 'stock_quantity', ddl: 'stock_quantity INT UNSIGNED NULL AFTER unit' },
   { table: 'service_items', column: 'min_order_quantity', ddl: 'min_order_quantity INT UNSIGNED NULL AFTER stock_quantity' },
   { table: 'service_requests', column: 'partnership_id', ddl: 'partnership_id BIGINT UNSIGNED NULL AFTER selected_items' },
+  { table: 'service_requests', column: 'event_type', ddl: 'event_type VARCHAR(50) NULL AFTER budget' },
+  { table: 'service_requests', column: 'guest_count', ddl: 'guest_count INT UNSIGNED NULL AFTER event_type' },
+  { table: 'service_requests', column: 'event_location', ddl: 'event_location VARCHAR(255) NULL AFTER guest_count' },
   { table: 'offers', column: 'partnership_id', ddl: 'partnership_id BIGINT UNSIGNED NULL AFTER payment_flow' },
   { table: 'offers', column: 'partnership_split', ddl: 'partnership_split JSON NULL AFTER partnership_id' },
   { table: 'providers', column: 'career_highlights', ddl: 'career_highlights JSON NULL AFTER portfolio_images' },
@@ -50,6 +54,7 @@ const MIGRATIONS = [
   { table: 'providers', column: 'banner_original_url', ddl: 'banner_original_url TEXT NULL AFTER photo_original_url' },
   { table: 'providers', column: 'photo_crop', ddl: 'photo_crop JSON NULL AFTER banner_original_url' },
   { table: 'providers', column: 'banner_crop', ddl: 'banner_crop JSON NULL AFTER photo_crop' },
+  { table: 'providers', column: 'banner_position', ddl: 'banner_position JSON NULL AFTER banner_crop' },
   // provider_payouts is created by ensureProviderPayoutsTable before these run.
   // Columns are listed so an existing partial table still receives them.
   { table: 'provider_payouts', column: 'payment_id', ddl: 'payment_id BIGINT UNSIGNED NOT NULL' },
@@ -123,6 +128,17 @@ async function columnType(table, column) {
   } catch (e) {
     console.warn(`[startup] columnType check failed for ${table}.${column}:`, e.message);
     return null;
+  }
+}
+
+async function ensureSocialReelsJsonColumn() {
+  try {
+    const current = await columnType('providers', 'social_reels');
+    if (!socialReelsStorageNeedsJson(current)) return;
+    await executeSQL('ALTER TABLE `providers` MODIFY `social_reels` JSON NULL');
+    console.log(`[startup] social_reels widened from ${current} to JSON`);
+  } catch (e) {
+    console.error('[startup] social_reels JSON widen failed:', e.message);
   }
 }
 
@@ -420,6 +436,41 @@ async function migrateProviderAvailabilityIndexes() {
   }
 }
 
+async function ensureProviderTeamMembersTable() {
+  try {
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`provider_team_members\` (
+        \`id\` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        \`provider_id\` BIGINT UNSIGNED NOT NULL,
+        \`full_name\` VARCHAR(120) NOT NULL,
+        \`role\` VARCHAR(120) NULL,
+        \`photo_url\` VARCHAR(500) NULL,
+        \`sort_order\` INT NOT NULL DEFAULT 0,
+        \`status\` ENUM('active','archived') NOT NULL DEFAULT 'active',
+        \`archived_reason\` ENUM('removed','solo') NULL,
+        \`archived_at\` TIMESTAMP NULL,
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX \`idx_team_provider_status\` (\`provider_id\`, \`status\`, \`sort_order\`),
+        CONSTRAINT \`fk_team_provider\` FOREIGN KEY (\`provider_id\`) REFERENCES \`providers\`(\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    console.log('[startup] provider_team_members table ready');
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`provider_team_settings\` (
+        \`provider_id\` BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+        \`group_photo_url\` VARCHAR(500) NULL,
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT \`fk_team_settings_provider\` FOREIGN KEY (\`provider_id\`) REFERENCES \`providers\`(\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    console.log('[startup] provider_team_settings table ready');
+  } catch (e) {
+    console.warn('[startup] provider_team_members table creation failed:', e.message);
+  }
+}
+
 async function ensurePersonalPlanningTable() {
   try {
     await executeSQL(`
@@ -482,7 +533,9 @@ async function runStartupTasks() {
   await ensurePartnershipsTables();
   await ensureProviderPayoutsTable();
   await ensurePersonalPlanningTable();
+  await ensureProviderTeamMembersTable();
   await runMigrations();
+  await ensureSocialReelsJsonColumn();
   await runEnumWideningMigrations();
   await ensureOpenRequestProviderNullable();
   await migrateProviderAvailabilityIndexes();

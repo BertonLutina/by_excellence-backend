@@ -119,6 +119,7 @@ CREATE TABLE providers (
     banner_original_url TEXT NULL,
     photo_crop JSON NULL,
     banner_crop JSON NULL,
+    banner_position JSON NULL,
     city VARCHAR(150),
     phone VARCHAR(50) NULL,
     category_id BIGINT UNSIGNED,
@@ -241,6 +242,9 @@ CREATE TABLE service_requests (
     partnership_id BIGINT UNSIGNED NULL,
     preferred_date DATE,
     budget VARCHAR(100),
+    event_type VARCHAR(50) NULL,
+    guest_count INT UNSIGNED NULL,
+    event_location VARCHAR(255) NULL,
     status ENUM(
         'request_sent',
         'in_review',
@@ -643,6 +647,32 @@ CREATE TABLE provider_partnership_items (
     CONSTRAINT fk_ppi_owner FOREIGN KEY (owner_provider_id) REFERENCES providers(id) ON DELETE CASCADE,
     INDEX idx_ppi_partnership (partnership_id)
 ) ENGINE=InnoDB;
+
+-- Équipe d'un prestataire : membres jamais supprimés, archivés (status = 'archived').
+CREATE TABLE provider_team_members (
+  `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `provider_id` BIGINT UNSIGNED NOT NULL,
+  `full_name` VARCHAR(120) NOT NULL,
+  `role` VARCHAR(120) NULL,
+  `photo_url` VARCHAR(500) NULL,
+  `sort_order` INT NOT NULL DEFAULT 0,
+  `status` ENUM('active','archived') NOT NULL DEFAULT 'active',
+  `archived_reason` ENUM('removed','solo') NULL,
+  `archived_at` TIMESTAMP NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX `idx_team_provider_status` (`provider_id`, `status`, `sort_order`),
+  CONSTRAINT `fk_team_provider` FOREIGN KEY (`provider_id`) REFERENCES `providers`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Réglages de l'équipe (photo de groupe), indépendants de la photo de profil du prestataire.
+CREATE TABLE provider_team_settings (
+  `provider_id` BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  `group_photo_url` VARCHAR(500) NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT `fk_team_settings_provider` FOREIGN KEY (`provider_id`) REFERENCES `providers`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- =====================================================
 -- END OF FULL BY_EXCELLENCE SCHEMA

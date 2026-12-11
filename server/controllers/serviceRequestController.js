@@ -46,6 +46,7 @@ const SERVICE_REQUEST_STATUSES = new Set([
 ]);
 
 const { resolveSortColumn } = require('../utils/sqlQueryGuards');
+const { normalizeEventDetails } = require('../utils/eventDetails');
 
 const REQUEST_SORT_COLUMNS = [
   'id', 'client_id', 'provider_id', 'status', 'created_at', 'updated_date', 'preferred_date',
@@ -404,6 +405,7 @@ const create = async (req, res) => {
         : null,
       preferred_date: body.preferred_date || null,
       budget: body.budget != null ? String(body.budget) : null,
+      ...normalizeEventDetails(body),
       status,
     });
 

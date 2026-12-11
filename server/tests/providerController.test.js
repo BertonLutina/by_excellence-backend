@@ -355,6 +355,71 @@ test('create forces user_id to the caller for non-admins', async () => {
   assert.equal(capturedPayload.user_id, 42);
 });
 
+test('update allows an active provider to save VAT/BCE without both present yet', async () => {
+  const originalFindById = Provider.findById;
+  const originalUpdate = Provider.update;
+  let capturedPayload = null;
+  Provider.findById = async () => ({
+    id: 10,
+    user_id: 7,
+    status: 'active',
+    vat_number: '',
+    siret: null,
+  });
+  Provider.update = async (id, payload) => {
+    capturedPayload = payload;
+    return { id: Number(id), ...payload, status: 'active' };
+  };
+
+  const req = {
+    params: { id: 10 },
+    body: { vat_number: 'BE 0123 456 789', bio: 'ok' },
+    user: { id: 7, role: 'provider' },
+  };
+  const res = createMockRes();
+
+  await controller.update(req, res);
+
+  Provider.findById = originalFindById;
+  Provider.update = originalUpdate;
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(capturedPayload.vat_number, 'BE0123456789');
+  assert.equal(capturedPayload.bio, 'ok');
+});
+
+test('update still blocks transition to active without VAT/BCE', async () => {
+  const originalFindById = Provider.findById;
+  const originalUpdate = Provider.update;
+  let updateCalled = false;
+  Provider.findById = async () => ({
+    id: 10,
+    user_id: 7,
+    status: 'pending',
+    vat_number: '',
+    siret: null,
+  });
+  Provider.update = async () => {
+    updateCalled = true;
+  };
+
+  const req = {
+    params: { id: 10 },
+    body: { status: 'active', bio: 'nope' },
+    user: { id: 1, role: 'admin' },
+  };
+  const res = createMockRes();
+
+  await controller.update(req, res);
+
+  Provider.findById = originalFindById;
+  Provider.update = originalUpdate;
+
+  assert.equal(res.statusCode, 422);
+  assert.equal(res.body.code, 'PROVIDER_TAX_IDS_REQUIRED');
+  assert.equal(updateCalled, false);
+});
+
 test('updateStatus blocks active without VAT/BCE', async () => {
   const originalFindById = Provider.findById;
   const originalUpdate = Provider.update;
