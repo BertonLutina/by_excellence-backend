@@ -563,7 +563,21 @@ async function ensureDisputesTable() {
   }
 }
 
+/**
+ * This trigger wrote "completed" again on every later change to a paid
+ * instalment (storing its invoice, for one), even while the money was held.
+ * paymentPostProcessService sets the status, so the trigger is removed.
+ */
+async function dropInstallmentCompletionTrigger() {
+  try {
+    await executeSQL('DROP TRIGGER IF EXISTS trg_installments_all_paid_complete_request');
+  } catch (e) {
+    console.warn('[startup] could not drop the instalment trigger:', e.message);
+  }
+}
+
 async function runStartupTasks() {
+  await dropInstallmentCompletionTrigger();
   await ensurePlatformReviewsTable();
   await ensureNotificationsTable();
   await ensureCollaboratorsTable();
@@ -582,4 +596,4 @@ async function runStartupTasks() {
   geocodeProviders().catch((e) => console.warn('[startup] geocodeProviders error:', e.message));
 }
 
-module.exports = { runStartupTasks };
+module.exports = { runStartupTasks, dropInstallmentCompletionTrigger };

@@ -586,25 +586,6 @@ BEGIN
     END IF;
 END$$
 
--- Installment payments all paid -> update ServiceRequest to completed
-CREATE TRIGGER trg_installments_all_paid_complete_request AFTER UPDATE ON payments
-FOR EACH ROW
-BEGIN
-    DECLARE total_count INT;
-    DECLARE paid_count INT;
-
-    IF NEW.status='paid' AND NEW.type='installment' THEN
-        SELECT installment_total INTO total_count FROM payments WHERE id = NEW.id;
-        SELECT COUNT(*) INTO paid_count
-        FROM payments
-        WHERE request_id=NEW.request_id AND type='installment' AND status='paid';
-
-        IF paid_count >= total_count THEN
-            UPDATE service_requests SET status='completed' WHERE id=NEW.request_id;
-        END IF;
-    END IF;
-END$$
-
 -- Reviews triggers -> recalc provider rating/review_count
 CREATE TRIGGER trg_review_inserted_update_provider AFTER INSERT ON reviews
 FOR EACH ROW
