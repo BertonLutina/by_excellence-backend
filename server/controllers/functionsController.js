@@ -95,7 +95,8 @@ exports.invoke = async (req, res) => {
         const cancelled = cancelledRequestError(request);
         if (cancelled) return res.status(400).json(cancelled);
 
-        // Enforce payment window: final payment only allowed between J-30 and J-7
+        // The final payment opens 30 days before the event. Past its due date (J-7)
+        // it stays payable: a late balance is better paid than blocked.
         if (payment.type === 'final') {
           const eventDate = request.confirmed_date || request.preferred_date;
           const windowStatus = getPaymentWindowStatus(eventDate ? new Date(eventDate) : null);
@@ -106,13 +107,7 @@ exports.invoke = async (req, res) => {
               daysUntilOpen: windowStatus.daysUntilOpen,
             });
           }
-          if (windowStatus.status === 'overdue') {
-            return res.status(400).json({
-              error: "La date limite de paiement final est dépassée (J-7 avant l'événement). Contactez l'administrateur.",
-              code: 'PAYMENT_WINDOW_OVERDUE',
-            });
-          }
-          // 'no_date' and 'open' → allow payment
+          // 'no_date', 'open' and 'overdue' → allow payment
         }
 
         const amountErr = validateStripeAmount(payment);
