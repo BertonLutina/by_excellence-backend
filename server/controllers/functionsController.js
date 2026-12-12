@@ -17,6 +17,7 @@ const {
   assertPaymentOrderForCheckout,
   cancelledRequestError,
 } = require('../services/stripePaymentGuards');
+const { PAYMENT_PRODUCTION } = require('../../constants/paymentMode');
 const { getPaymentWindowStatus } = require('../utils/paymentWindow');
 const { isAdmin, isRequestClient } = require('../utils/entityAccess');
 
@@ -138,10 +139,15 @@ exports.invoke = async (req, res) => {
         // Skip Stripe only when explicitly requested (STRIPE_BYPASS=1) or when
         // no key is configured at all. With sk_test_*, fall through to a real
         // sandbox Checkout session so devs can validate the full flow.
-        const useInstantPay = !stripe || STRIPE_BYPASS;
+        // Test mode (constants/paymentMode.js) never reaches Stripe.
+        const useInstantPay = !PAYMENT_PRODUCTION || !stripe || STRIPE_BYPASS;
 
         if (useInstantPay) {
-          const result = await markPaymentPaid(payment_id, { payment_method: 'card', fromWebhook: false });
+          const result = await markPaymentPaid(payment_id, {
+            payment_method: 'card',
+            fromWebhook: false,
+            test: true,
+          });
           if (!result.ok) {
             return res.status(result.code || 400).json({ error: result.error || 'Payment update failed' });
           }

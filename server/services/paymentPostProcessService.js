@@ -1,3 +1,4 @@
+const { paidAsProduction } = require('../utils/paymentTestMode');
 const Payment = require('../models/Payment');
 const ServiceRequest = require('../models/ServiceRequest');
 const Offer = require('../models/Offer');
@@ -121,6 +122,7 @@ async function markPaymentPaid(paymentId, options = {}) {
     provider_net_amount: commission.provider_net_amount,
   };
   if (paidPatch.payment_method === 'cash' || !options.fromWebhook) paidPatch.stripe_fee_amount = 0;
+  paidPatch.production = paidAsProduction(options);
   await Payment.update(paymentId, paidPatch);
 
   const fresh = await Payment.findById(paymentId);

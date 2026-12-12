@@ -111,6 +111,7 @@ const create = async (req, res) => {
     delete body.commission_rate_percent;
     delete body.admin_commission_amount;
     delete body.provider_net_amount;
+    delete body.production;
 
     // Clients may only create controlled payments tied to an offer of the
     // request; the amount is always recomputed server-side (never trusted).

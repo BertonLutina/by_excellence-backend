@@ -68,10 +68,16 @@ const MIGRATIONS = [
   { table: 'provider_payouts', column: 'bank_reference', ddl: 'bank_reference VARCHAR(140) NULL' },
   { table: 'payments', column: 'stripe_fee_amount', ddl: 'stripe_fee_amount DECIMAL(10,2) NULL' },
   { table: 'clients', column: 'vat_number', ddl: 'vat_number VARCHAR(50) NULL AFTER phone' },
+  // Coordonnées de facturation d'une société.
+  { table: 'clients', column: 'company_name', ddl: 'company_name VARCHAR(255) NULL AFTER vat_number' },
+  { table: 'clients', column: 'billing_address', ddl: 'billing_address VARCHAR(500) NULL AFTER company_name' },
+  { table: 'clients', column: 'photo_url', ddl: 'photo_url VARCHAR(500) NULL AFTER billing_address' },
   { table: 'providers', column: 'phone', ddl: 'phone VARCHAR(50) NULL AFTER city' },
   // Escrow columns: Payment writes them on every insert.
   { table: 'payments', column: 'escrow_status', ddl: 'escrow_status VARCHAR(16) NULL AFTER status' },
   { table: 'payments', column: 'auto_release_at', ddl: 'auto_release_at DATETIME NULL AFTER escrow_status' },
+  // 1 = paiement réel, 0 = paiement de test (constants/paymentMode.js).
+  { table: 'payments', column: 'production', ddl: 'production TINYINT(1) NOT NULL DEFAULT 1' },
 ];
 
 // Indexes added after columns; the same `IF NOT EXISTS` issue applies, so we

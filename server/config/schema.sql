@@ -58,6 +58,9 @@ CREATE TABLE clients (
     full_name VARCHAR(150),
     phone VARCHAR(50),
     vat_number VARCHAR(50) NULL,
+    company_name VARCHAR(255) NULL,
+    billing_address VARCHAR(500) NULL,
+    photo_url VARCHAR(500) NULL,
     status ENUM('active','inactive','pending') NOT NULL DEFAULT 'pending',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -328,6 +331,7 @@ CREATE TABLE payments (
     paid_date DATETIME,
     payment_method VARCHAR(100),
     invoice_url TEXT,
+    production TINYINT(1) NOT NULL DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 

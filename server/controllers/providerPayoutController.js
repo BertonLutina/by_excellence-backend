@@ -4,6 +4,7 @@
  * This controller records that the net is due, then that the bank transfer
  * was sent. It does not call Stripe.
  */
+const { isTestPayment } = require('../utils/paymentTestMode');
 const Payment = require('../models/Payment');
 const Offer = require('../models/Offer');
 const ServiceRequest = require('../models/ServiceRequest');
@@ -62,6 +63,9 @@ function requireUserId(req, res) {
 }
 
 function payoutBlock(payment) {
+  if (isTestPayment(payment)) {
+    return { code: 'PAYMENT_IS_TEST', error: 'A test payment is never paid out' };
+  }
   if (payment.status === 'refunded' || String(payment.escrow_status || '') === 'refunded') {
     return { code: 'ESCROW_REFUNDED', error: 'Payment was refunded' };
   }
@@ -138,6 +142,7 @@ const QUEUE_SELECT = `
   LEFT JOIN providers pr ON pr.id = COALESCE(o.provider_id, sr.provider_id)
   LEFT JOIN provider_payouts pp ON pp.payment_id = p.id
   WHERE p.status = 'paid'
+    AND p.production = 1
     AND (pp.id IS NULL OR pp.status = 'to_pay')
     AND (sr.status IS NULL OR sr.status <> 'cancelled')
   ORDER BY p.paid_date DESC
@@ -218,6 +223,7 @@ exports.mine = async (req, res) => {
       LEFT JOIN service_requests sr ON sr.id = p.request_id
       LEFT JOIN provider_payouts pp ON pp.payment_id = p.id
       WHERE p.status = 'paid'
+        AND p.production = 1
         AND COALESCE(o.provider_id, sr.provider_id) = ?
       ORDER BY p.paid_date DESC
       LIMIT 100
@@ -390,3 +396,5 @@ exports.markPaid = async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 };
+
+exports.payoutBlock = payoutBlock;

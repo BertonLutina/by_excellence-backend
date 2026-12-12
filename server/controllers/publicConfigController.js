@@ -6,8 +6,13 @@
 const { standardPercent, premiumDefaultPercent } = require('../utils/commission');
 const { PARTNERSHIP_SPLIT_PAYOUTS_ENABLED } = require('../../constants/constant');
 
+const { PAYMENT_PRODUCTION } = require('../../constants/paymentMode');
+
 function getPublicConfig(req, res) {
   res.json({
+    payments: {
+      production: PAYMENT_PRODUCTION,
+    },
     commission: {
       standard_percent: standardPercent(),
       premium_default_percent: premiumDefaultPercent(),

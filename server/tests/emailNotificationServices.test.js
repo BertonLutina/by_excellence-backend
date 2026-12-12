@@ -169,6 +169,7 @@ test('sendPaymentConfirmationEmail skips opted-out client', async () => {
   const sendMailCalls = [];
 
   const { sendPaymentConfirmationEmail } = loadWithStubs('../services/paymentConfirmationEmail', {
+    '../db/db': { executeSQL: async () => [] },
     '../models/Payment': {
       findById: async () => ({
         id: 1,
@@ -211,6 +212,7 @@ test('sendPaymentConfirmationEmail attaches invoice PDF for the client', async (
   const sendMailCalls = [];
 
   const { sendPaymentConfirmationEmail } = loadWithStubs('../services/paymentConfirmationEmail', {
+    '../db/db': { executeSQL: async () => [] },
     '../models/Payment': {
       findById: async () => ({
         id: 42,

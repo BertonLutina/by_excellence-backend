@@ -2,12 +2,13 @@
 const BaseModel = require('./BaseModel');
 const { executeSQL } = require('../db/db');
 const { sanitizeFilters, resolveSortColumn } = require('../utils/sqlQueryGuards');
+const { PAYMENT_PRODUCTION } = require('../../constants/paymentMode');
 
 const TABLE = 'payments';
 const COLUMNS = [
   'id', 'request_id', 'offer_id', 'type', 'installment_index', 'installment_total',
   'amount', 'commission_rate_percent', 'admin_commission_amount', 'provider_net_amount', 'stripe_fee_amount',
-  'status', 'escrow_status', 'auto_release_at', 'paid_date', 'due_date', 'payment_method', 'invoice_url',
+  'status', 'escrow_status', 'auto_release_at', 'paid_date', 'due_date', 'payment_method', 'invoice_url', 'production',
   'created_at', 'updated_date',
 ];
 
@@ -32,8 +33,15 @@ class Payment extends BaseModel {
     this.due_date = body?.due_date;
     this.payment_method = body?.payment_method;
     this.invoice_url = body?.invoice_url;
+    this.production = body?.production;
     this.created_at = body?.created_at;
     this.updated_date = body?.updated_date;
+  }
+
+  /** A new payment carries the current mode. Not done in the constructor: updates must not touch it. */
+  async create() {
+    if (this.production == null) this.production = PAYMENT_PRODUCTION;
+    return super.create();
   }
 
   /** Override: join service_requests when filtering by client_id or provider_id (payments table has neither). */

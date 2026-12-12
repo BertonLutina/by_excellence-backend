@@ -1,3 +1,4 @@
+const { companyPatch, isAllowedPhotoUrl } = require('../utils/clientProfile');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
@@ -50,6 +51,15 @@ exports.register = async (req, res) => {
     const password_hash = await bcrypt.hash(password, 10);
     const safeRole = PUBLIC_SIGNUP_ROLES.includes(role) ? role : 'client';
     const user = await User.create({ email, password_hash, full_name, role: safeRole });
+
+    const company = safeRole === 'client' ? companyPatch(req.body) : {};
+    if (Object.values(company).some(Boolean)) {
+      // The row is normally created by a trigger on users.
+      const client =
+        (await Client.findByUserId(user.id)) ||
+        (await Client.create({ user_id: user.id, full_name: full_name || null, status: 'active' }));
+      await Client.update(client.id, company);
+    }
 
     // Send verification email (non-blocking)
     sendMail({
@@ -230,8 +240,6 @@ exports.updateProfile = async (req, res) => {
     const full_name =
       req.body?.full_name !== undefined ? String(req.body.full_name || '').trim() : undefined;
     const phone = req.body?.phone !== undefined ? String(req.body.phone || '').trim() : undefined;
-    const vat_number =
-      req.body?.vat_number !== undefined ? String(req.body.vat_number || '').trim().toUpperCase() : undefined;
     let email = req.body?.email !== undefined ? String(req.body.email || '').trim().toLowerCase() : undefined;
 
     if (full_name !== undefined && full_name.length < 2) {
@@ -251,6 +259,12 @@ exports.updateProfile = async (req, res) => {
       }
     }
 
+    const company = companyPatch(req.body);
+    const photo_url = req.body?.photo_url !== undefined ? String(req.body.photo_url || '').trim() : undefined;
+    if (photo_url && !isAllowedPhotoUrl(photo_url)) {
+      return res.status(400).json({ error: 'Invalid photo_url' });
+    }
+
     const userPatch = {};
     if (full_name !== undefined) userPatch.full_name = full_name;
     if (email !== undefined) userPatch.email = email;
@@ -259,17 +273,13 @@ exports.updateProfile = async (req, res) => {
     }
 
     const role = roleString(user);
-    if (role === 'client' && (full_name !== undefined || phone !== undefined || vat_number !== undefined)) {
-      const client = await Client.findByUserId(user.id);
-      if (client) {
-        const clientPatch = {};
-        if (full_name !== undefined) clientPatch.full_name = full_name;
-        if (phone !== undefined) clientPatch.phone = phone || null;
-        if (vat_number !== undefined) clientPatch.vat_number = vat_number || null;
-        if (Object.keys(clientPatch).length) {
-          await Client.update(client.id, clientPatch);
-        }
-      }
+    if (role === 'client') {
+      const clientPatch = { ...company };
+      if (full_name !== undefined) clientPatch.full_name = full_name;
+      if (phone !== undefined) clientPatch.phone = phone || null;
+      if (photo_url !== undefined) clientPatch.photo_url = photo_url || null;
+      const client = Object.keys(clientPatch).length ? await Client.findByUserId(user.id) : null;
+      if (client) await Client.update(client.id, clientPatch);
     }
 
     const refreshed = await User.findById(user.id);

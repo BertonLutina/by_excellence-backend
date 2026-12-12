@@ -1,4 +1,7 @@
 const Payment = require('../models/Payment');
+const Offer = require('../models/Offer');
+const { executeSQL } = require('../db/db');
+const { isTestPayment } = require('../utils/paymentTestMode');
 const ServiceRequest = require('../models/ServiceRequest');
 const { sendMail } = require('../utils/mailer');
 const { emailWantsEmail } = require('../utils/emailPreferences');
@@ -45,7 +48,56 @@ function paymentEmailCopy(payment) {
   };
 }
 
+const rows = (result) => (Array.isArray(result) ? result : result ? [result] : []);
+
+/** Admins and the request's provider, each address once, never the client's. */
+async function copyRecipients(payment, request) {
+  const offer = payment.offer_id ? await Offer.findById(payment.offer_id) : null;
+  const providerId = offer?.provider_id || request.provider_id;
+  const admins = rows(await executeSQL("SELECT email FROM users WHERE role = 'admin'"));
+  const provider = providerId
+    ? rows(await executeSQL(
+        'SELECT u.email FROM providers p INNER JOIN users u ON u.id = p.user_id WHERE p.id = ?',
+        [providerId]
+      ))
+    : [];
+  const seen = new Set([String(request.client_email).trim().toLowerCase()]);
+  return [...admins, ...provider]
+    .map((row) => String(row.email || '').trim())
+    .filter((email) => email && !seen.has(email.toLowerCase()) && seen.add(email.toLowerCase()));
+}
+
+/** A copy of the invoice. One failed address must not stop the others. */
+async function sendInvoiceCopies({ payment, request, paymentType, prefix, attachments }) {
+  if (attachments.length === 0) return;
+  let recipients = [];
+  try {
+    recipients = await copyRecipients(payment, request);
+  } catch (e) {
+    // The client's own e-mail must still leave.
+    console.warn('[paymentConfirmationEmail] invoice copy recipients:', e.message);
+  }
+  for (const to of recipients) {
+    try {
+      await sendMail({
+        to,
+        subject: `${prefix}Copie de facture — ${paymentType}, demande #${request.id}`,
+        html: `<div style="font-family: Arial, sans-serif; max-width: 600px;">
+          <p>Bonjour,</p>
+          <p>Un paiement a été enregistré pour la demande #${request.id} : <strong>${payment.amount}€</strong> (${paymentType}).</p>
+          <p>Vous trouverez en pièce jointe une copie de la facture envoyée au client.</p>
+          <p>L'équipe By Excellence African Services</p>
+        </div>`,
+        attachments,
+      });
+    } catch (e) {
+      console.warn('[paymentConfirmationEmail] invoice copy failed:', e.message);
+    }
+  }
+}
+
 /**
+ * The client gets the confirmation and the invoice; admins and the provider get a copy.
  * @param {number|string} paymentId
  */
 async function sendPaymentConfirmationEmail(paymentId) {
@@ -54,10 +106,6 @@ async function sendPaymentConfirmationEmail(paymentId) {
 
   const request = await ServiceRequest.findById(payment.request_id);
   if (!request || !request.client_email) return { ok: false, error: 'Request or client email missing' };
-
-  if (!(await emailWantsEmail(request.client_email, 'payments.confirmation'))) {
-    return { ok: true, skipped: true, reason: 'prefs' };
-  }
 
   const { paymentType, icon, receivedPhrase, extraHtml } = paymentEmailCopy(payment);
   const detailUrl = `${FRONTEND_ORIGIN.replace(/\/$/, '')}/ClientRequestDetail?id=${request.id}`;
@@ -80,9 +128,16 @@ async function sendPaymentConfirmationEmail(paymentId) {
     console.warn('[paymentConfirmationEmail] invoice attach failed:', e.message);
   }
 
+  const prefix = isTestPayment(payment) ? '[TEST] ' : '';
+  await sendInvoiceCopies({ payment, request, paymentType, prefix, attachments });
+  // The client's e-mail choice covers their own message only, not the copies.
+  if (!(await emailWantsEmail(request.client_email, 'payments.confirmation'))) {
+    return { ok: true, skipped: true, reason: 'prefs' };
+  }
+
   await sendMail({
     to: request.client_email,
-    subject: `${icon} ${paymentType} confirmé — Facture By Excellence`,
+    subject: `${prefix}${icon} ${paymentType} confirmé — Facture By Excellence`,
     html: `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
                     <h2 style="color: #0a0a5c;">${paymentType} bien reçu !</h2>

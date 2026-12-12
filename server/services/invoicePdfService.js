@@ -1,3 +1,4 @@
+const { isTestPayment } = require('../utils/paymentTestMode');
 const fs = require('fs');
 const path = require('path');
 const { jsPDF } = require('jspdf');
@@ -37,12 +38,25 @@ function loadBrandLogoDataUrl() {
   return null;
 }
 
+/** The "billed to" block: company first when there is one. */
+function billingLines(request, client, clientUser) {
+  const clean = (value) => String(value || '').trim();
+  return [
+    clean(client?.company_name),
+    clean(request.client_name || client?.full_name || clientUser?.full_name),
+    ...clean(client?.billing_address).split(/\r?\n/).map((line) => line.trim()),
+    clean(request.client_email || clientUser?.email),
+    clean(request.client_phone || client?.phone),
+    clean(client?.vat_number) ? `TVA : ${clean(client.vat_number)}` : '',
+  ].filter(Boolean);
+}
+
 /**
  * @returns {Promise<string>} data URL (application/pdf)
  */
 async function buildInvoiceDataUrl(payment, request, offer, extras = {}) {
   const { client = null, clientUser = null, provider = null } = extras;
-  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   const pageW = 210;
   const margin = 20;
   const logo = loadBrandLogoDataUrl();
@@ -74,6 +88,12 @@ async function buildInvoiceDataUrl(payment, request, offer, extras = {}) {
   doc.setFontSize(14);
   doc.setFont('helvetica', 'bold');
   doc.text('FACTURE', pageW - margin - 30, 18);
+  if (isTestPayment(payment)) {
+    // A test invoice must never pass for a real one.
+    // Same white as the header around it.
+    doc.setFontSize(12);
+    doc.text('TEST - SANS VALEUR', pageW / 2, 8, { align: 'center' });
+  }
   doc.setFontSize(9);
   doc.setFont('helvetica', 'normal');
 
@@ -82,11 +102,6 @@ async function buildInvoiceDataUrl(payment, request, offer, extras = {}) {
   doc.text(`N° ${invoiceNumber}`, pageW - margin - 30, 26);
   const paidDate = payment.paid_date ? new Date(payment.paid_date) : new Date();
   doc.text(`Date : ${paidDate.toLocaleDateString('fr-FR')}`, pageW - margin - 30, 33);
-
-  const billedName = request.client_name || client?.full_name || clientUser?.full_name || '';
-  const billedEmail = request.client_email || clientUser?.email || '';
-  const billedPhone = request.client_phone || client?.phone || '';
-  const billedVat = client?.vat_number ? String(client.vat_number).trim() : '';
 
   let y = 60;
   doc.setTextColor(61, 66, 99);
@@ -97,21 +112,11 @@ async function buildInvoiceDataUrl(payment, request, offer, extras = {}) {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
   doc.setTextColor(50, 50, 50);
-  if (billedName) {
-    doc.text(billedName, margin, y);
-    y += 6;
-  }
-  if (billedEmail) {
-    doc.text(billedEmail, margin, y);
-    y += 6;
-  }
-  if (billedPhone) {
-    doc.text(billedPhone, margin, y);
-    y += 6;
-  }
-  if (billedVat) {
-    doc.text(`TVA : ${billedVat}`, margin, y);
-    y += 6;
+  for (const line of billingLines(request, client, clientUser)) {
+    // Kept to the left column so it never runs into the provider block.
+    const wrapped = doc.splitTextToSize(line, 80);
+    doc.text(wrapped, margin, y);
+    y += wrapped.length * 6;
   }
 
   let yP = 60;
@@ -210,6 +215,13 @@ async function buildInvoiceDataUrl(payment, request, offer, extras = {}) {
     for (const item of items) {
       doc.text(`• ${item.label || ''}`, margin + 4, y);
       doc.text(`${Number(item.price || 0).toFixed(2)} €`, pageW - margin - 30, y);
+      y += 6;
+    }
+    const commission =
+      Number(offer.total_amount || 0) - items.reduce((sum, item) => sum + Number(item.price || 0), 0);
+    if (offer.commission_mode === 'on_top' && commission > 0.005) {
+      doc.text('• Commission plateforme', margin + 4, y);
+      doc.text(`${commission.toFixed(2)} €`, pageW - margin - 30, y);
       y += 6;
     }
     y += 4;
@@ -365,6 +377,7 @@ async function generateInvoicePdfForPayment(paymentId, ctx) {
 module.exports = {
   generateInvoicePdfForPayment,
   buildInvoiceDataUrl,
+  billingLines,
   ensurePaymentInvoiceStored,
   invoiceNumberForPayment,
 };
