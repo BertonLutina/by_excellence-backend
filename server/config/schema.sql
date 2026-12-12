@@ -323,6 +323,8 @@ CREATE TABLE payments (
     provider_net_amount DECIMAL(10,2) NULL,
     stripe_fee_amount DECIMAL(10,2) NULL COMMENT 'Stripe processing fee in major units, 0 for cash',
     status ENUM('pending','paid','failed','refunded') DEFAULT 'pending',
+    escrow_status VARCHAR(16) NULL,
+    auto_release_at DATETIME NULL,
     paid_date DATETIME,
     payment_method VARCHAR(100),
     invoice_url TEXT,
@@ -364,6 +366,27 @@ CREATE TABLE provider_payouts (
     CONSTRAINT fk_payout_paid_by FOREIGN KEY (paid_by) REFERENCES users(id) ON DELETE SET NULL,
     INDEX idx_provider_payout_status (status),
     INDEX idx_provider_payout_provider (provider_id)
+) ENGINE=InnoDB;
+
+-- =====================================================
+-- DISPUTES (a dispute freezes a held escrow until an admin resolves it)
+-- =====================================================
+CREATE TABLE disputes (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    payment_id BIGINT UNSIGNED NOT NULL,
+    request_id BIGINT UNSIGNED NULL,
+    opened_by BIGINT UNSIGNED NULL,
+    opened_by_role VARCHAR(16) NULL,
+    reason TEXT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'open',
+    resolution VARCHAR(16) NULL,
+    resolved_by BIGINT UNSIGNED NULL,
+    resolved_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_date DATETIME NULL,
+
+    INDEX idx_disputes_payment (payment_id),
+    INDEX idx_disputes_status (status)
 ) ENGINE=InnoDB;
 
 -- =====================================================

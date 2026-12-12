@@ -69,6 +69,9 @@ const MIGRATIONS = [
   { table: 'payments', column: 'stripe_fee_amount', ddl: 'stripe_fee_amount DECIMAL(10,2) NULL' },
   { table: 'clients', column: 'vat_number', ddl: 'vat_number VARCHAR(50) NULL AFTER phone' },
   { table: 'providers', column: 'phone', ddl: 'phone VARCHAR(50) NULL AFTER city' },
+  // Escrow columns: Payment writes them on every insert.
+  { table: 'payments', column: 'escrow_status', ddl: 'escrow_status VARCHAR(16) NULL AFTER status' },
+  { table: 'payments', column: 'auto_release_at', ddl: 'auto_release_at DATETIME NULL AFTER escrow_status' },
 ];
 
 // Indexes added after columns; the same `IF NOT EXISTS` issue applies, so we
@@ -526,6 +529,32 @@ async function ensureProviderPayoutsTable() {
   }
 }
 
+async function ensureDisputesTable() {
+  try {
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`disputes\` (
+        \`id\` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        \`payment_id\` BIGINT UNSIGNED NOT NULL,
+        \`request_id\` BIGINT UNSIGNED NULL,
+        \`opened_by\` BIGINT UNSIGNED NULL,
+        \`opened_by_role\` VARCHAR(16) NULL,
+        \`reason\` TEXT NULL,
+        \`status\` VARCHAR(16) NOT NULL DEFAULT 'open',
+        \`resolution\` VARCHAR(16) NULL,
+        \`resolved_by\` BIGINT UNSIGNED NULL,
+        \`resolved_at\` DATETIME NULL,
+        \`created_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_date\` DATETIME NULL,
+        INDEX \`idx_disputes_payment\` (\`payment_id\`),
+        INDEX \`idx_disputes_status\` (\`status\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    console.log('[startup] disputes table ready');
+  } catch (e) {
+    console.warn('[startup] disputes table creation failed:', e.message);
+  }
+}
+
 async function runStartupTasks() {
   await ensurePlatformReviewsTable();
   await ensureNotificationsTable();
@@ -534,6 +563,7 @@ async function runStartupTasks() {
   await ensureProviderPayoutsTable();
   await ensurePersonalPlanningTable();
   await ensureProviderTeamMembersTable();
+  await ensureDisputesTable();
   await runMigrations();
   await ensureSocialReelsJsonColumn();
   await runEnumWideningMigrations();
