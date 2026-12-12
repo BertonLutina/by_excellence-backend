@@ -15,7 +15,6 @@ db.executeSQL = async (sql, values) => {
 const { PAYMENT_PRODUCTION, productionFlag } = require('../../constants/paymentMode');
 const Payment = require('../models/Payment');
 const { payoutBlock } = require('../controllers/providerPayoutController');
-const payouts = require('../controllers/providerPayoutController');
 const { getPublicConfig } = require('../controllers/publicConfigController');
 const { isTestPayment, paidAsProduction } = require('../utils/paymentTestMode');
 
@@ -50,15 +49,11 @@ test('payé sans Stripe = test ; payé par webhook Stripe = production', () => {
   assert.equal(paidAsProduction({}), PAYMENT_PRODUCTION);
 });
 
-test('un paiement de test ne donne jamais lieu à un virement', async () => {
+test('un paiement de test ne donne jamais lieu à un vrai virement', () => {
   assert.equal(isTestPayment({ production: 0 }), true);
   assert.equal(isTestPayment({ production: 1 }), false);
   assert.equal(isTestPayment({}), false);
-  assert.equal(payoutBlock({ status: 'paid', production: 0 }).code, 'PAYMENT_IS_TEST');
-
-  calls.length = 0;
-  await payouts.queue({ user: { id: 1, role: 'admin' } }, res());
-  assert.match(calls[0].query, /p\.production = 1/);
+  assert.equal(payoutBlock({ status: 'paid', production: 0 }, 1).code, 'PAYMENT_IS_TEST');
 });
 
 test('le site peut savoir dans quel mode il est', () => {

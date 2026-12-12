@@ -1,3 +1,4 @@
+const { isTestPayment } = require('../utils/paymentTestMode');
 const { executeSQL } = require('../db/db');
 const sseBus = require('../realtime/sseBus');
 const { resolveClientUserId: getClientUserId } = require('../utils/requestClient');
@@ -751,8 +752,8 @@ async function notifyPayoutSent(payout) {
   const payment = await Payment.findById(payout.payment_id);
   await insertNotification(userId, {
     type: 'payment_received',
-    title: '💶 Virement envoyé',
-    body: `${Number(payout.amount).toFixed(2)} € vous ont été virés${payment ? ` — demande #${shortRef(payment.request_id)}` : ''}`,
+    title: isTestPayment(payment) ? '[TEST] 💶 Virement d’essai' : '💶 Virement envoyé',
+    body: `${Number(payout.amount).toFixed(2)} € ${isTestPayment(payment) ? 'en essai : aucun argent n’a été envoyé' : 'vous ont été virés'}${payment ? ` — demande #${shortRef(payment.request_id)}` : ''}`,
     payload: {
       request_id: payment?.request_id ?? null,
       href: payment ? detailUrlForRole('provider', payment.request_id) : `${appBase()}/providerdashboard`,

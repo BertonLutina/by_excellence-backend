@@ -3,7 +3,12 @@
  * Client payments are collected on the By Excellence Stripe account.
  * This controller records that the net is due, then that the bank transfer
  * was sent. It does not call Stripe.
+ *
+ * Payouts follow constants/paymentMode.js. In test mode (0) a test payment can
+ * be paid out too, as a rehearsal: no money is sent. In production (1) only
+ * real payments are.
  */
+const { PAYMENT_PRODUCTION } = require('../../constants/paymentMode');
 const { isTestPayment } = require('../utils/paymentTestMode');
 const Payment = require('../models/Payment');
 const Offer = require('../models/Offer');
@@ -62,8 +67,11 @@ function requireUserId(req, res) {
   return id;
 }
 
-function payoutBlock(payment) {
-  if (isTestPayment(payment)) {
+/** Condition on the payments a payout screen lists, for the current mode. */
+const LISTED = PAYMENT_PRODUCTION ? 'AND p.production = 1' : '';
+
+function payoutBlock(payment, mode = PAYMENT_PRODUCTION) {
+  if (mode === 1 && isTestPayment(payment)) {
     return { code: 'PAYMENT_IS_TEST', error: 'A test payment is never paid out' };
   }
   if (payment.status === 'refunded' || String(payment.escrow_status || '') === 'refunded') {
@@ -128,6 +136,7 @@ const QUEUE_SELECT = `
     p.payment_method,
     p.status AS payment_status,
     ESCROW_COL,
+    p.production,
     o.partnership_id,
     COALESCE(o.provider_id, sr.provider_id) AS provider_id,
     pr.display_name AS provider_name,
@@ -142,7 +151,7 @@ const QUEUE_SELECT = `
   LEFT JOIN providers pr ON pr.id = COALESCE(o.provider_id, sr.provider_id)
   LEFT JOIN provider_payouts pp ON pp.payment_id = p.id
   WHERE p.status = 'paid'
-    AND p.production = 1
+    ${LISTED}
     AND (pp.id IS NULL OR pp.status = 'to_pay')
     AND (sr.status IS NULL OR sr.status <> 'cancelled')
   ORDER BY p.paid_date DESC
@@ -168,6 +177,7 @@ function queueItem(row) {
     provider_id: row.provider_id != null ? Number(row.provider_id) : null,
     provider_name: row.provider_name || null,
     payment_type: row.payment_type,
+    production: isTestPayment(row) ? 0 : 1,
     amount: money(row.amount),
     provider_net_amount: money(row.provider_net_amount),
     admin_commission_amount: money(row.admin_commission_amount),
@@ -215,6 +225,7 @@ exports.mine = async (req, res) => {
         p.type AS payment_type,
         p.provider_net_amount,
         p.escrow_status,
+        p.production,
         pp.status AS payout_status,
         pp.amount AS payout_amount,
         pp.currency
@@ -223,7 +234,7 @@ exports.mine = async (req, res) => {
       LEFT JOIN service_requests sr ON sr.id = p.request_id
       LEFT JOIN provider_payouts pp ON pp.payment_id = p.id
       WHERE p.status = 'paid'
-        AND p.production = 1
+        ${LISTED}
         AND COALESCE(o.provider_id, sr.provider_id) = ?
       ORDER BY p.paid_date DESC
       LIMIT 100
@@ -245,6 +256,7 @@ exports.mine = async (req, res) => {
         payment_type: row.payment_type,
         amount: money(row.payout_amount != null ? row.payout_amount : row.provider_net_amount),
         currency: row.currency || 'EUR',
+        production: isTestPayment(row) ? 0 : 1,
         phase,
       };
     });
@@ -275,7 +287,23 @@ exports.list = async (req, res) => {
       const list = Array.isArray(rows) ? rows : [];
       return res.json({ payouts: list.map(present) });
     }
-    return res.status(400).json({ error: 'payment_id or request_id required', code: 'FILTER_REQUIRED' });
+    // No filter: the history screen (admin only).
+    const history = await executeSQL(
+      `SELECT pp.*, p.request_id, p.production, pr.display_name AS provider_name
+       FROM provider_payouts pp
+       INNER JOIN payments p ON p.id = pp.payment_id
+       LEFT JOIN providers pr ON pr.id = pp.provider_id
+       ORDER BY pp.created_at DESC
+       LIMIT 200`
+    );
+    return res.json({
+      payouts: (Array.isArray(history) ? history : []).map((row) => ({
+        ...present(row),
+        request_id: Number(row.request_id),
+        provider_name: row.provider_name || null,
+        production: isTestPayment(row) ? 0 : 1,
+      })),
+    });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -374,7 +402,9 @@ exports.markPaid = async (req, res) => {
     if (block) return res.status(400).json(block);
     if (await isOnCancelledRequest(payment)) return res.status(400).json(CANCELLED_BLOCK);
 
-    const bankReference = normalizeReference(req.body?.bank_reference);
+    // A rehearsal has no bank transfer behind it, hence no reference to ask for.
+    const bankReference = normalizeReference(req.body?.bank_reference)
+      || (isTestPayment(payment) ? `TEST-${row.id}` : null);
     if (!bankReference) {
       return res.status(400).json({
         error: 'bank_reference is required',
