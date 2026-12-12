@@ -95,7 +95,23 @@ function applyOfferFinancials(body, provider) {
   };
 }
 
+/**
+ * True when the stored total differs from what the lines add up to (old offers
+ * priced before the server recomputed amounts). An offer without lines cannot be checked.
+ */
+function offerTotalMismatch(offer, commissionRatePercent) {
+  const items = parseItems(offer.items);
+  if (items.length === 0) return false;
+  const { clientTotal } = computeOfferFinancials(
+    items,
+    normalizeCommissionMode(offer.commission_mode),
+    commissionRatePercent
+  );
+  return Math.abs(clientTotal - Number(offer.total_amount)) >= 0.01;
+}
+
 module.exports = {
+  offerTotalMismatch,
   computeOfferFinancials,
   lineAmount,
   roundMoney2,

@@ -7,7 +7,8 @@ const {
   notifyInstallmentRequested,
   notifyInstallmentDecision,
 } = require('../services/notificationService');
-const { applyOfferFinancials } = require('../utils/offerFinancials');
+const { applyOfferFinancials, offerTotalMismatch } = require('../utils/offerFinancials');
+const { getEffectiveCommissionPercent } = require('../utils/commission');
 const { providerCanCreateOffer } = require('../services/serviceRequestCollaborationService');
 const { attachSplitToOfferBody } = require('../services/providerPartnershipService');
 const { isAdmin, providerIdForUser, isOfferProvider, isOfferClient, pickFields } = require('../utils/entityAccess');
@@ -243,6 +244,18 @@ module.exports = {
           ...body,
           provider_id: providerId,
         });
+      }
+
+      // The client must never receive a total that its lines do not explain.
+      if (body.status === 'sent_to_client' && before.status !== 'sent_to_client') {
+        const offer = { ...before, ...body };
+        const provider = await loadProvider(offer.provider_id);
+        if (offerTotalMismatch(offer, getEffectiveCommissionPercent(provider || {}))) {
+          return res.status(409).json({
+            error: 'The offer total does not match its lines',
+            code: 'OFFER_TOTAL_MISMATCH',
+          });
+        }
       }
 
       const row = await Offer.update(req.params.id, body);
