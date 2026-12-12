@@ -1,7 +1,12 @@
 const createEntityController = require('./createEntityController');
 const Offer = require('../models/Offer');
+const ServiceRequest = require('../models/ServiceRequest');
 const { executeSQL } = require('../db/db');
-const { notifyOfferStatusChange } = require('../services/notificationService');
+const {
+  notifyOfferStatusChange,
+  notifyInstallmentRequested,
+  notifyInstallmentDecision,
+} = require('../services/notificationService');
 const { applyOfferFinancials } = require('../utils/offerFinancials');
 const { providerCanCreateOffer } = require('../services/serviceRequestCollaborationService');
 const { attachSplitToOfferBody } = require('../services/providerPartnershipService');
@@ -12,6 +17,45 @@ const base = createEntityController(Offer, 'Offer');
 /** Fields a client may touch on an offer of their own request (accept/reject + installments). */
 const CLIENT_OFFER_FIELDS = ['status', 'installment_requested', 'installment_count', 'installment_status'];
 const CLIENT_OFFER_STATUSES = new Set(['accepted', 'rejected']);
+
+/**
+ * A provider's offer is theirs only until the admin sends it to the client:
+ * after that it is locked, and the only status they may set is the submission
+ * to the admin. Installment decisions never belong to them.
+ */
+const PROVIDER_EDITABLE_STATUSES = new Set(['draft', 'sent_to_admin']);
+const PROVIDER_FORBIDDEN_FIELDS = ['installment_requested', 'installment_count', 'installment_status'];
+
+/**
+ * A client may ask to pay in instalments, once, on an offer they have received.
+ * Returns why the request is refused, or null. The decision is the admin's.
+ */
+function clientInstallmentRefusal(offer, body) {
+  if (!PROVIDER_FORBIDDEN_FIELDS.some((key) => key in body)) return null;
+  if (offer.status !== 'sent_to_client') return 'Instalments can only be requested on an offer awaiting your answer';
+  if (Number(offer.installment_requested) || offer.installment_status) return 'Instalments have already been requested';
+  if (body.installment_status !== 'pending' || !body.installment_requested) {
+    return 'Clients can only request instalments, not decide them';
+  }
+  const count = Number(body.installment_count);
+  if (!Number.isInteger(count) || count < 2 || count > 5) return 'Choose between 2 and 5 instalments';
+  return null;
+}
+
+const offerLocked = (res) =>
+  res.status(403).json({
+    error: 'This offer can no longer be changed: it has been reviewed by the administration',
+    code: 'OFFER_LOCKED',
+  });
+
+const statusForbidden = (res) =>
+  res.status(403).json({ error: 'Providers can only submit an offer to the administration' });
+
+function withoutProviderForbidden(body) {
+  const out = { ...body };
+  for (const key of PROVIDER_FORBIDDEN_FIELDS) delete out[key];
+  return out;
+}
 
 async function loadProvider(providerId) {
   const rows = await executeSQL(
@@ -117,7 +161,7 @@ module.exports = {
 
   create: async (req, res) => {
     try {
-      const raw = req.body && typeof req.body === 'object' ? req.body : {};
+      let raw = req.body && typeof req.body === 'object' ? req.body : {};
       const requestId = raw.request_id;
       const providerId = raw.provider_id;
       // Object-level authorization: a non-admin may only create offers for their own provider profile.
@@ -126,6 +170,8 @@ module.exports = {
         if (ownPid == null || Number(providerId) !== ownPid) {
           return res.status(403).json({ error: 'You can only create offers for your own provider profile' });
         }
+        if (raw.status && !PROVIDER_EDITABLE_STATUSES.has(raw.status)) return statusForbidden(res);
+        raw = withoutProviderForbidden(raw);
       }
       if (requestId && providerId) {
         const allowed = await providerCanCreateOffer(requestId, providerId);
@@ -135,6 +181,12 @@ module.exports = {
       }
       const body = await prepareOfferBody(raw);
       const row = await Offer.create(body);
+      // A submitted offer waits for the admin: without this nobody is told.
+      if (row?.status === 'sent_to_admin') {
+        notifyOfferStatusChange(row.id, row.status).catch((e) => {
+          console.warn('[Offer create] notify failed:', e.message);
+        });
+      }
       res.status(201).json(row);
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -151,7 +203,12 @@ module.exports = {
       // Object-level authorization (anti-IDOR).
       if (!isAdmin(req.user)) {
         if (await isOfferProvider(before, req.user?.id)) {
-          // Owning provider: full edit, but cannot reassign the offer.
+          if (!PROVIDER_EDITABLE_STATUSES.has(before.status)) return offerLocked(res);
+          if (body.status != null && body.status !== before.status && body.status !== 'sent_to_admin') {
+            return statusForbidden(res);
+          }
+          // Owning provider: edits the content, but cannot reassign the offer.
+          body = withoutProviderForbidden(body);
           delete body.provider_id;
           delete body.request_id;
         } else if (await isOfferClient(before, req.user?.id)) {
@@ -163,13 +220,24 @@ module.exports = {
           if (filtered.status != null && !CLIENT_OFFER_STATUSES.has(filtered.status)) {
             return res.status(403).json({ error: 'Clients can only accept or reject an offer' });
           }
+          const refusal = clientInstallmentRefusal(before, filtered);
+          if (refusal) return res.status(403).json({ error: refusal });
+          // An answer is only possible on an offer the admin has sent, for a live request.
+          if (filtered.status != null && filtered.status !== before.status) {
+            const request = before.status === 'sent_to_client' && (await ServiceRequest.findById(before.request_id));
+            if (!request || request.status === 'cancelled') {
+              return res.status(403).json({ error: 'This offer is not awaiting your answer' });
+            }
+          }
           body = filtered;
         } else {
           return res.status(403).json({ error: 'Forbidden' });
         }
       }
       const providerId = body.provider_id ?? before.provider_id;
-      if (body.items != null || body.commission_mode != null || body.deposit_percentage != null || body.payment_flow != null) {
+      // Amounts typed by a non-admin are never trusted: recompute them from the lines.
+      const providerSentAmounts = !isAdmin(req.user) && (body.total_amount != null || body.deposit_amount != null);
+      if (providerSentAmounts || body.items != null || body.commission_mode != null || body.deposit_percentage != null || body.payment_flow != null) {
         body = await prepareOfferBody({
           ...before,
           ...body,
@@ -186,6 +254,13 @@ module.exports = {
         });
       }
 
+      const installment = req.body?.installment_status;
+      if (installment && installment !== before.installment_status) {
+        const warn = (e) => console.warn('[Offer update] installment notify failed:', e.message);
+        if (installment === 'pending') notifyInstallmentRequested(row).catch(warn);
+        else if (isAdmin(req.user)) notifyInstallmentDecision(row).catch(warn);
+      }
+
       res.json(row);
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -196,8 +271,11 @@ module.exports = {
     try {
       const before = await Offer.findById(req.params.id);
       if (!before) return res.status(404).json({ error: 'Not found' });
-      if (!isAdmin(req.user) && !(await isOfferProvider(before, req.user?.id))) {
-        return res.status(403).json({ error: 'Forbidden' });
+      if (!isAdmin(req.user)) {
+        if (!(await isOfferProvider(before, req.user?.id))) {
+          return res.status(403).json({ error: 'Forbidden' });
+        }
+        if (!PROVIDER_EDITABLE_STATUSES.has(before.status)) return offerLocked(res);
       }
       await Offer.delete(req.params.id);
       res.json({ success: true, id: req.params.id });

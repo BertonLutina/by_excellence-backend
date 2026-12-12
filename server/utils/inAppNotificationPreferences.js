@@ -12,6 +12,7 @@ const IN_APP_PREF_KEYS = [
   'payment_received',
   'review_published',
   'new_offer',
+  'profile_update',
 ];
 
 const DEFAULT_IN_APP_PREFS = Object.fromEntries(IN_APP_PREF_KEYS.map((k) => [k, true]));

@@ -1,5 +1,6 @@
 const createEntityController = require('./createEntityController');
 const ServiceRequest = require('../models/ServiceRequest');
+const Offer = require('../models/Offer');
 const User = require('../models/User');
 const Client = require('../models/Client');
 const { executeSQL } = require('../db/db');
@@ -453,6 +454,15 @@ const update = async (req, res) => {
       }
       if (filtered.status != null && !CLIENT_REQUEST_STATUSES.has(filtered.status)) {
         return res.status(403).json({ error: 'Clients can only accept an offer or cancel' });
+      }
+      // "offer_accepted" only mirrors an offer the client has really accepted.
+      if (filtered.status === 'offer_accepted') {
+        const accepted = ['offer_sent', 'offer_accepted'].includes(before.status)
+          ? await Offer.findAll({ filters: { request_id: before.id, status: 'accepted' }, limit: 1 })
+          : [];
+        if (!accepted?.length) {
+          return res.status(403).json({ error: 'No accepted offer on this request' });
+        }
       }
       body = filtered;
     }

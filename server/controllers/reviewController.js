@@ -4,6 +4,7 @@ const Payment = require('../models/Payment');
 const ServiceRequest = require('../models/ServiceRequest');
 const Provider = require('../models/Provider');
 const { isAdmin, providerIdForUser, pickFields } = require('../utils/entityAccess');
+const { notifyReviewPublished } = require('../services/notificationService');
 const { assessReviewEligibility } = require('../utils/reviewEligibility');
 const { aggregateRating } = require('../utils/ratingAggregate');
 
@@ -72,6 +73,11 @@ module.exports = {
       req.body = body;
       const out = await base.create(req, res);
       recomputeProviderRating(body.provider_id); // fire-and-forget after response
+      if (res.statusCode < 300) {
+        notifyReviewPublished(body).catch((e) => {
+          console.warn('[Review create] notify failed:', e.message);
+        });
+      }
       return out;
     } catch (err) {
       res.status(500).json({ error: err.message });

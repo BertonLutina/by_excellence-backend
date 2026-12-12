@@ -11,12 +11,25 @@ const ProviderPayout = require('../models/ProviderPayout');
 const paymentCommissionService = require('../services/paymentCommissionService');
 const { executeSQL } = require('../db/db');
 const { providerIdForUser } = require('../utils/entityAccess');
+const { notifyPayoutSent } = require('../services/notificationService');
 
 const BLOCKED_ESCROW = {
   held: 'ESCROW_HELD',
   disputed: 'ESCROW_DISPUTED',
   refunded: 'ESCROW_REFUNDED',
 };
+
+const CANCELLED_BLOCK = {
+  code: 'REQUEST_CANCELLED',
+  error: 'This request is cancelled: nothing can be transferred to the provider',
+};
+
+/** Money collected on a cancelled request is owed back or kept, never transferred automatically. */
+async function isOnCancelledRequest(payment) {
+  if (!payment?.request_id) return false;
+  const request = await ServiceRequest.findById(payment.request_id);
+  return request?.status === 'cancelled';
+}
 
 function present(row) {
   if (!row) return null;
@@ -126,6 +139,7 @@ const QUEUE_SELECT = `
   LEFT JOIN provider_payouts pp ON pp.payment_id = p.id
   WHERE p.status = 'paid'
     AND (pp.id IS NULL OR pp.status = 'to_pay')
+    AND (sr.status IS NULL OR sr.status <> 'cancelled')
   ORDER BY p.paid_date DESC
   LIMIT 200
 `;
@@ -279,6 +293,10 @@ exports.create = async (req, res) => {
     if (!payment) return res.status(404).json({ error: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
 
     const existing = await ProviderPayout.findByPaymentId(paymentId);
+    // A transfer already sent is history; anything still to send stops at cancellation.
+    if (existing?.status !== 'paid' && (await isOnCancelledRequest(payment))) {
+      return res.status(400).json(CANCELLED_BLOCK);
+    }
     if (existing) {
       return res.json({ payout: present(existing), created: false });
     }
@@ -348,6 +366,7 @@ exports.markPaid = async (req, res) => {
     if (!payment) return res.status(404).json({ error: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
     const block = payoutBlock(payment);
     if (block) return res.status(400).json(block);
+    if (await isOnCancelledRequest(payment)) return res.status(400).json(CANCELLED_BLOCK);
 
     const bankReference = normalizeReference(req.body?.bank_reference);
     if (!bankReference) {
@@ -362,6 +381,9 @@ exports.markPaid = async (req, res) => {
       paid_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
       paid_by: userId,
       bank_reference: bankReference,
+    });
+    notifyPayoutSent(updated).catch((e) => {
+      console.warn('[Payout paid] notify failed:', e.message);
     });
     return res.json({ payout: present(updated) });
   } catch (err) {

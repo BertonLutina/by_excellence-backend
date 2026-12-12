@@ -2,6 +2,7 @@ const { executeSQL } = require('../db/db');
 const sseBus = require('../realtime/sseBus');
 const ServiceRequest = require('../models/ServiceRequest');
 const Offer = require('../models/Offer');
+const Payment = require('../models/Payment');
 const Provider = require('../models/Provider');
 const User = require('../models/User');
 const { sendMail } = require('../utils/mailer');
@@ -634,7 +635,89 @@ async function notifyPartnershipResponse(partnershipId, status) {
   }
 }
 
+const shortRef = (id) => String(id).slice(-6);
+
+/** The client asked to split the balance: admins decide, the provider is kept informed. */
+async function notifyInstallmentRequested(offer) {
+  if (!offer?.request_id) return;
+  const title = '🗓️ Paiement en plusieurs fois demandé';
+  const count = Number(offer.installment_count);
+  const times = count > 1 ? `en ${count} fois` : 'en plusieurs fois';
+  const body = `Demande #${shortRef(offer.request_id)} — le client souhaite payer ${times}`;
+  const targets = (await getAdminUserIds()).map((userId) => ({ userId, role: 'admin' }));
+  const providerUserId = await getProviderUserId(offer.provider_id);
+  if (providerUserId) targets.push({ userId: providerUserId, role: 'provider' });
+  for (const { userId, role } of targets) {
+    await insertNotification(userId, {
+      type: 'offer_status',
+      title,
+      body,
+      payload: { request_id: offer.request_id, offer_id: offer.id, href: detailUrlForRole(role, offer.request_id, offer.id) },
+    });
+  }
+}
+
+async function notifyInstallmentDecision(offer) {
+  if (!offer?.request_id) return;
+  const request = await ServiceRequest.findById(offer.request_id);
+  const clientUserId = request ? await getClientUserId(request) : null;
+  if (!clientUserId) return;
+  const approved = offer.installment_status === 'approved';
+  await insertNotification(clientUserId, {
+    type: 'offer_status',
+    title: approved ? '✅ Paiement en plusieurs fois accepté' : '❌ Paiement en plusieurs fois refusé',
+    body: `Demande #${shortRef(offer.request_id)}`,
+    payload: { request_id: offer.request_id, offer_id: offer.id, href: detailUrlForRole('client', offer.request_id) },
+  });
+}
+
+/** @param {'verified'|'activated'} change */
+async function notifyProfileReviewed(providerId, change) {
+  const userId = await getProviderUserId(providerId);
+  if (!userId) return;
+  const verified = change === 'verified';
+  await insertNotification(userId, {
+    type: 'profile_update',
+    title: verified ? '✅ Profil vérifié' : '✅ Profil activé',
+    body: verified
+      ? 'Votre profil porte désormais la mention « Vérifié ».'
+      : 'Votre profil est maintenant visible par les clients.',
+    payload: { href: `${appBase()}/providersettings` },
+  });
+}
+
+async function notifyPayoutSent(payout) {
+  const userId = await getProviderUserId(payout?.provider_id);
+  if (!userId) return;
+  const payment = await Payment.findById(payout.payment_id);
+  await insertNotification(userId, {
+    type: 'payment_received',
+    title: '💶 Virement envoyé',
+    body: `${Number(payout.amount).toFixed(2)} € vous ont été virés${payment ? ` — demande #${shortRef(payment.request_id)}` : ''}`,
+    payload: {
+      request_id: payment?.request_id ?? null,
+      href: payment ? detailUrlForRole('provider', payment.request_id) : `${appBase()}/providerdashboard`,
+    },
+  });
+}
+
+async function notifyReviewPublished(review) {
+  const userId = await getProviderUserId(review?.provider_id);
+  if (!userId) return;
+  await insertNotification(userId, {
+    type: 'review_published',
+    title: '⭐ Nouvel avis',
+    body: `Un client vous a donné ${Number(review.rating)}/5`,
+    payload: { request_id: review.request_id ?? null, href: `${appBase()}/providerdashboard` },
+  });
+}
+
 module.exports = {
+  notifyInstallmentRequested,
+  notifyInstallmentDecision,
+  notifyProfileReviewed,
+  notifyPayoutSent,
+  notifyReviewPublished,
   insertNotification,
   insertForUsers,
   notifyNewMessage,

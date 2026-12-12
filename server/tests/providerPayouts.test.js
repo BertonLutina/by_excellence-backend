@@ -6,9 +6,12 @@ const path = require('node:path');
 const controller = require('../controllers/providerPayoutController');
 const Payment = require('../models/Payment');
 const Offer = require('../models/Offer');
+const ServiceRequest = require('../models/ServiceRequest');
 const ProviderPayout = require('../models/ProviderPayout');
 const paymentCommissionService = require('../services/paymentCommissionService');
 const { buildCheckoutPaymentSession, assertPlatformCharge } = require('../utils/platformCharge');
+
+ServiceRequest.findById = async () => ({ id: 3, status: 'date_confirmed' });
 
 function createMockRes() {
   return {

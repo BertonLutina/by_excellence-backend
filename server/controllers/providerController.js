@@ -1,4 +1,5 @@
 const Provider = require('../models/Provider');
+const { notifyProfileReviewed } = require('../services/notificationService');
 const { PortfolioImagesParseError } = require('../utils/portfolioImages');
 const { normalizeImageCrop, normalizeImagePosition } = require('../utils/imageCrop');
 const { serializeProviderRow, serializeProviderRows } = require('../utils/serializeProvider');
@@ -341,6 +342,11 @@ module.exports = {
       }
 
       const row = await Provider.update(req.params.id, { status });
+      if (status === 'active' && existing.status !== 'active') {
+        notifyProfileReviewed(existing.id, 'activated').catch((e) => {
+          console.warn('[Provider status] notify failed:', e.message);
+        });
+      }
       return res.json(serializeProviderRow(row));
     } catch (err) {
       return res.status(500).json({ error: err.message });
@@ -380,6 +386,11 @@ module.exports = {
       const existing = await Provider.findById(req.params.id);
       if (!existing) return res.status(404).json({ error: 'Not found' });
       const row = await Provider.update(req.params.id, { is_verified });
+      if (is_verified === 1 && !Number(existing.is_verified)) {
+        notifyProfileReviewed(existing.id, 'verified').catch((e) => {
+          console.warn('[Provider verified] notify failed:', e.message);
+        });
+      }
       return res.json(serializeProviderRow(row));
     } catch (err) {
       return res.status(500).json({ error: err.message });

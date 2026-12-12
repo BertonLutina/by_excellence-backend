@@ -67,6 +67,24 @@ exports.get = async (req, res) => {
     const appBase = FRONTEND_ORIGIN.replace(/\/$/, '');
     const detailUrl = `${appBase}/ClientRequestDetail?id=${offer.request_id}`;
 
+    // Links stay in mailboxes: answer only while the offer is still awaiting one.
+    const alreadyAccepted = action === 'accept' && offer.status === 'accepted';
+    const awaitingAnswer = offer.status === 'sent_to_client';
+    if (
+      ['accept', 'reject'].includes(action) &&
+      (request.status === 'cancelled' || (!awaitingAnswer && !alreadyAccepted))
+    ) {
+      return res
+        .status(409)
+        .type('html')
+        .send(
+          page(
+            'Offre indisponible',
+            `<h1 class="info">Offre indisponible</h1><p>Cette offre n'attend plus de réponse.</p><a href="${detailUrl}" class="btn">Voir ma demande</a>`
+          )
+        );
+    }
+
     if (action === 'accept') {
       if (offer.status === 'accepted') {
         await ensureExpectedPaymentForOffer(offer);
