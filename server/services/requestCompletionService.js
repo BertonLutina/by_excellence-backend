@@ -23,4 +23,17 @@ async function completeIfServiceDone(requestId) {
   return true;
 }
 
-module.exports = { completeIfServiceDone };
+/**
+ * A database trigger may write "completed" again when a paid instalment is
+ * modified (storing its invoice, for one). While money is held, undo it.
+ */
+async function reopenIfMoneyHeld(requestId) {
+  const request = await ServiceRequest.findById(requestId);
+  if (request?.status !== 'completed') return false;
+  const payments = await Payment.findAll({ filters: { request_id: requestId }, limit: 200 });
+  if (!payments.some((p) => ['held', 'disputed'].includes(p.escrow_status))) return false;
+  await ServiceRequest.update(requestId, { status: 'date_confirmed' });
+  return true;
+}
+
+module.exports = { completeIfServiceDone, reopenIfMoneyHeld };

@@ -42,7 +42,9 @@ const { assessReviewEligibility } = require('../utils/reviewEligibility');
 const { installmentDueDate } = require('../utils/paymentWindow');
 const { holdPatch } = require('../utils/escrowHold');
 
-const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+// Jours comptés en Belgique, comme la règle : après minuit, UTC est encore la veille.
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date());
+const day = (offset) => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10);
 
 function response() {
   return {

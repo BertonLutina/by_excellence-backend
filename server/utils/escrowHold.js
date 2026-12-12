@@ -9,10 +9,13 @@ const HOLD_DAYS = 3;
 
 const eventDay = (request) => dayOf(request?.confirmed_date || request?.preferred_date);
 
+/** Today's calendar day in Belgium, where the services take place. */
+const today = (now) => dayOf(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(now));
+
 /** True from the day of the service on, or when no date was ever set. */
 function serviceDayReached(request, now = new Date()) {
   const event = eventDay(request);
-  return event == null || dayOf(now.toISOString()) >= event;
+  return event == null || today(now) >= event;
 }
 
 /** Columns to write on a payment that has just been paid. */
@@ -20,7 +23,7 @@ function holdPatch(request, now = new Date()) {
   const event = eventDay(request);
   const releaseAt = event == null
     ? null
-    : toSqlEndOfDay(Math.max(event, dayOf(now.toISOString())) + HOLD_DAYS * 86400000);
+    : toSqlEndOfDay(Math.max(event, today(now)) + HOLD_DAYS * 86400000);
   return { escrow_status: 'held', auto_release_at: releaseAt };
 }
 

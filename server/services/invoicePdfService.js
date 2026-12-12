@@ -1,4 +1,5 @@
 const { isTestPayment } = require('../utils/paymentTestMode');
+const { reopenIfMoneyHeld } = require('./requestCompletionService');
 const fs = require('fs');
 const path = require('path');
 const { jsPDF } = require('jspdf');
@@ -331,6 +332,9 @@ async function ensurePaymentInvoiceStored(paymentId) {
     );
     publicUrl = uploaded.publicUrl;
     await Payment.update(payment.id, { invoice_url: publicUrl });
+    await reopenIfMoneyHeld(payment.request_id).catch((e) => {
+      console.warn('[invoice] request status check failed:', e.message);
+    });
   }
 
   return {
