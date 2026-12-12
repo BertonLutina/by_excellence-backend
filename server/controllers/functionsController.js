@@ -15,8 +15,10 @@ const { buildCheckoutPaymentSession } = require('../utils/platformCharge');
 const {
   validateStripeAmount,
   assertPaymentOrderForCheckout,
+  cancelledRequestError,
 } = require('../services/stripePaymentGuards');
 const { getPaymentWindowStatus } = require('../utils/paymentWindow');
+const { isAdmin, isRequestClient } = require('../utils/entityAccess');
 
 function clientBaseUrl(req) {
   const h = req.headers.referer || req.headers.origin;
@@ -78,12 +80,19 @@ exports.invoke = async (req, res) => {
 
         const payment = await Payment.findById(payment_id);
         if (!payment) return res.status(404).json({ error: 'Payment not found' });
+        // Seul le client de la demande (ou l'admin) peut payer ; vérifié avant tout détail du paiement.
+        if (!isAdmin(req.user) && !(await isRequestClient(payment.request_id, req.user?.id))) {
+          return res.status(403).json({ error: 'Forbidden' });
+        }
         if (payment.status !== 'pending') {
           return res.status(400).json({ error: 'Payment already processed' });
         }
 
         const request = await ServiceRequest.findById(payment.request_id);
         if (!request) return res.status(404).json({ error: 'Request not found' });
+
+        const cancelled = cancelledRequestError(request);
+        if (cancelled) return res.status(400).json(cancelled);
 
         // Enforce payment window: final payment only allowed between J-30 and J-7
         if (payment.type === 'final') {

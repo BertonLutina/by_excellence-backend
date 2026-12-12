@@ -51,7 +51,17 @@ async function assertPaymentOrderForCheckout(payment) {
   return null;
 }
 
+/** Une demande annulée ne s'encaisse plus. Renvoie le corps d'erreur, ou null. */
+function cancelledRequestError(request) {
+  if (request?.status !== 'cancelled') return null;
+  return {
+    error: 'Cette demande est annulée : aucun paiement ne peut plus être effectué.',
+    code: 'REQUEST_CANCELLED',
+  };
+}
+
 module.exports = {
+  cancelledRequestError,
   validateStripeAmount,
   assertPaymentOrderForCheckout,
   MIN_AMOUNT_EUR,

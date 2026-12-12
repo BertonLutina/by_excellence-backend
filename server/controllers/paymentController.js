@@ -7,6 +7,7 @@ const { getPaymentWindowStatus } = require('../utils/paymentWindow');
 const ServiceRequest = require('../models/ServiceRequest');
 const { executeSQL } = require('../db/db');
 const { isAdmin, providerIdForUser, isRequestClient } = require('../utils/entityAccess');
+const { cancelledRequestError } = require('../services/stripePaymentGuards');
 
 const base = createEntityController(Payment, 'Payment');
 
@@ -101,6 +102,9 @@ const create = async (req, res) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
+    const cancelled = cancelledRequestError(await ServiceRequest.findById(body.request_id));
+    if (cancelled) return res.status(400).json(cancelled);
+
     // Never trust client-supplied status/financial breakdown.
     body.status = 'pending';
     delete body.paid_date;
@@ -163,6 +167,9 @@ const update = async (req, res) => {
     const becomingPaid = body.status === 'paid' && existing.status !== 'paid';
 
     if (becomingPaid) {
+      const cancelled = cancelledRequestError(await ServiceRequest.findById(existing.request_id));
+      if (cancelled) return res.status(400).json(cancelled);
+
       const result = await markPaymentPaid(req.params.id, {
         payment_method: body.payment_method || 'cash',
         fromWebhook: false,
@@ -195,7 +202,7 @@ const getOverdueFinals = async (_req, res) => {
     const overdue = [];
     for (const p of finals) {
       const request = await ServiceRequest.findById(p.request_id);
-      if (!request) continue;
+      if (!request || request.status === 'cancelled') continue;
       const eventDate = request.confirmed_date || request.preferred_date;
       const ws = getPaymentWindowStatus(eventDate ? new Date(eventDate) : null);
       if (ws.status === 'overdue') {
