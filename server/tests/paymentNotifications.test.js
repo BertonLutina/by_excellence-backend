@@ -42,7 +42,9 @@ test('l’acompte est annoncé même si la base a déjà changé le statut', asy
 
 test('le solde est annoncé, par le webhook Stripe aussi', async () => {
   await pay('final', 'deposit_paid', 'completed', { fromWebhook: true });
-  assert.deepEqual(sent, [['statut', 5, 'completed']]);
+  assert.deepEqual(sent, [['tranche', 8]]);
+  // L'argent est gardé : la demande attend la prestation, quoi qu'ait écrit la base.
+  assert.equal(requestStatus, 'date_confirmed');
 });
 
 test('une tranche qui ne change pas le statut est annoncée aussi', async () => {

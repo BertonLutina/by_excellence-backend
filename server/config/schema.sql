@@ -298,6 +298,7 @@ CREATE TABLE offers (
     installment_requested BOOLEAN DEFAULT FALSE,
     installment_count TINYINT,
     installment_status ENUM('pending','approved','rejected'),
+    installment_provider_status ENUM('approved','rejected'),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 

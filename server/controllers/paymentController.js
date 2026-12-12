@@ -4,7 +4,7 @@ const Payment = require('../models/Payment');
 const Offer = require('../models/Offer');
 const { markPaymentPaid } = require('../services/paymentPostProcessService');
 const { sendPaymentConfirmationEmail } = require('../services/paymentConfirmationEmail');
-const { getPaymentWindowStatus } = require('../utils/paymentWindow');
+const { getPaymentWindowStatus, installmentDueDate } = require('../utils/paymentWindow');
 const ServiceRequest = require('../models/ServiceRequest');
 const { executeSQL } = require('../db/db');
 const { isAdmin, providerIdForUser, isRequestClient } = require('../utils/entityAccess');
@@ -95,7 +95,17 @@ const getOne = async (req, res) => {
  */
 const create = async (req, res) => {
   try {
-    if (isAdmin(req.user)) return base.create(req, res);
+    if (isAdmin(req.user)) {
+      if (req.body?.type === 'installment' && !req.body.due_date) {
+        const request = await ServiceRequest.findById(req.body.request_id);
+        req.body.due_date = installmentDueDate(
+          request?.confirmed_date || request?.preferred_date,
+          req.body.installment_index,
+          req.body.installment_total
+        );
+      }
+      return base.create(req, res);
+    }
 
     const userId = req.user?.id != null ? Number(req.user.id) : null;
     const body = { ...(req.body || {}) };

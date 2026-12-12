@@ -664,7 +664,9 @@ async function notifyInstallmentPaid(payment) {
     if (!userId) continue;
     await insertNotification(userId, {
       type: 'payment_received',
-      title: `💳 Tranche ${payment.installment_index}/${payment.installment_total} reçue`,
+      title: payment.type === 'installment'
+        ? `💳 Tranche ${payment.installment_index}/${payment.installment_total} reçue`
+        : '💳 Paiement reçu',
       body: `${Number(payment.amount).toFixed(2)} € — demande #${shortRef(payment.request_id)}`,
       payload: { request_id: payment.request_id, href: detailUrlForRole(role, payment.request_id) },
     });
@@ -684,6 +686,49 @@ async function notifyInstallmentDecision(offer) {
     payload: { request_id: offer.request_id, offer_id: offer.id, href: detailUrlForRole('client', offer.request_id) },
   });
 }
+
+/** The provider agreed to instalments: the decision is now the admin's. */
+async function notifyProviderAgreed(offer) {
+  if (!offer?.request_id) return;
+  for (const userId of await getAdminUserIds()) {
+    await insertNotification(userId, {
+      type: 'offer_status',
+      title: '🗓️ Tranches : le prestataire est d’accord',
+      body: `Demande #${shortRef(offer.request_id)} — à vous de décider`,
+      payload: { request_id: offer.request_id, offer_id: offer.id, href: detailUrlForRole('admin', offer.request_id, offer.id) },
+    });
+  }
+}
+
+/** Notify the people of a request about its held money. */
+async function notifyMoney(requestId, roles, title) {
+  const request = await ServiceRequest.findById(requestId);
+  if (!request) return;
+  const targets = [];
+  if (roles.includes('admin')) for (const userId of await getAdminUserIds()) targets.push({ userId, role: 'admin' });
+  if (roles.includes('client')) targets.push({ userId: await getClientUserId(request), role: 'client' });
+  if (roles.includes('provider')) targets.push({ userId: await getProviderUserId(request.provider_id), role: 'provider' });
+  for (const { userId, role } of targets) {
+    if (!userId) continue;
+    await insertNotification(userId, {
+      type: 'payment_received',
+      title,
+      body: `Demande #${shortRef(requestId)}`,
+      payload: { request_id: requestId, href: detailUrlForRole(role, requestId) },
+    });
+  }
+}
+
+const notifyDisputeOpened = (dispute) =>
+  notifyMoney(dispute.request_id, ['admin', dispute.opened_by_role === 'client' ? 'provider' : 'client'],
+    '⚠️ Litige ouvert, argent bloqué');
+
+const notifyDisputeResolved = (payment, resolution) =>
+  notifyMoney(payment.request_id, ['client', 'provider'],
+    resolution === 'release' ? '✅ Litige clos : paiement libéré' : '↩️ Litige clos : remboursement au client');
+
+const notifyDeliveryConfirmed = (payment) =>
+  notifyMoney(payment.request_id, ['admin', 'provider'], '✅ Prestation confirmée');
 
 /** @param {'verified'|'activated'} change */
 async function notifyProfileReviewed(providerId, change) {
@@ -727,6 +772,10 @@ async function notifyReviewPublished(review) {
 }
 
 module.exports = {
+  notifyProviderAgreed,
+  notifyDisputeOpened,
+  notifyDisputeResolved,
+  notifyDeliveryConfirmed,
   notifyInstallmentRequested,
   notifyInstallmentDecision,
   notifyInstallmentPaid,

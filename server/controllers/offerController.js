@@ -6,7 +6,7 @@ const { executeSQL } = require('../db/db');
 const {
   notifyOfferStatusChange,
   notifyInstallmentRequested,
-  notifyInstallmentDecision,
+  notifyInstallmentDecision, notifyProviderAgreed,
 } = require('../services/notificationService');
 const { applyOfferFinancials, offerTotalMismatch } = require('../utils/offerFinancials');
 const { getEffectiveCommissionPercent } = require('../utils/commission');
@@ -27,6 +27,8 @@ const CLIENT_OFFER_STATUSES = new Set(['accepted', 'rejected']);
  */
 const PROVIDER_EDITABLE_STATUSES = new Set(['draft', 'sent_to_admin']);
 const PROVIDER_FORBIDDEN_FIELDS = ['installment_requested', 'installment_count', 'installment_status'];
+/** The provider's yes or no to instalments: written only through providerAnswer. */
+const PROVIDER_ANSWERS = new Set(['approved', 'rejected']);
 
 /**
  * A client may ask to pay in instalments, once, on an offer they have received.
@@ -52,6 +54,21 @@ const offerLocked = (res) =>
 
 const statusForbidden = (res) =>
   res.status(403).json({ error: 'Providers can only submit an offer to the administration' });
+
+/**
+ * The provider's answer to an instalment request: the one change allowed on an
+ * offer already sent to the client. Returns the fields to write, or null.
+ */
+function providerAnswer(offer, body) {
+  const answer = body.installment_provider_status;
+  if (Object.keys(body).length !== 1 || !PROVIDER_ANSWERS.has(answer)) return null;
+  if (offer.status !== 'sent_to_client' || offer.installment_status !== 'pending') return null;
+  if (offer.installment_provider_status) return null;
+  // A refusal ends the request: the client pays the balance at once.
+  return answer === 'rejected'
+    ? { installment_provider_status: answer, installment_status: 'rejected' }
+    : { installment_provider_status: answer };
+}
 
 function withoutProviderForbidden(body) {
   const out = { ...body };
@@ -174,6 +191,7 @@ module.exports = {
         }
         if (raw.status && !PROVIDER_EDITABLE_STATUSES.has(raw.status)) return statusForbidden(res);
         raw = withoutProviderForbidden(raw);
+        delete raw.installment_provider_status;
       }
       if (requestId && providerId) {
         const allowed = await providerCanCreateOffer(requestId, providerId);
@@ -202,9 +220,27 @@ module.exports = {
 
       let body = req.body && typeof req.body === 'object' ? { ...req.body } : {};
 
+      // The admin accepts instalments only once the provider has.
+      if (isAdmin(req.user) && body.installment_status === 'approved' && before.installment_provider_status !== 'approved') {
+        return res.status(409).json({
+          error: 'The provider has not accepted the instalments yet',
+          code: 'PROVIDER_APPROVAL_PENDING',
+        });
+      }
+
       // Object-level authorization (anti-IDOR).
       if (!isAdmin(req.user)) {
-        if (await isOfferProvider(before, req.user?.id)) {
+        const ownsAsProvider = await isOfferProvider(before, req.user?.id);
+        if (ownsAsProvider && 'installment_provider_status' in body) {
+          const answer = providerAnswer(before, body);
+          if (!answer) return res.status(403).json({ error: 'This request cannot be answered' });
+          const row = await Offer.update(req.params.id, answer);
+          const warn = (e) => console.warn('[Offer update] installment notify failed:', e.message);
+          if (answer.installment_status) notifyInstallmentDecision(row).catch(warn);
+          else notifyProviderAgreed(row).catch(warn);
+          return res.json(row);
+        }
+        if (ownsAsProvider) {
           if (!PROVIDER_EDITABLE_STATUSES.has(before.status)) return offerLocked(res);
           if (body.status != null && body.status !== before.status && body.status !== 'sent_to_admin') {
             return statusForbidden(res);
@@ -261,6 +297,17 @@ module.exports = {
 
       const row = await Offer.update(req.params.id, body);
       if (!row) return res.status(404).json({ error: 'Not found' });
+
+      // A refused offer puts the request back with the team, as the e-mail link does.
+      if (row.status === 'rejected' && before.status === 'sent_to_client') {
+        const request = await ServiceRequest.findById(before.request_id);
+        if (request?.status === 'offer_sent') {
+          const others = await Offer.findAll({
+            filters: { request_id: before.request_id, status: 'sent_to_client' }, limit: 1,
+          });
+          if (!others?.length) await ServiceRequest.update(before.request_id, { status: 'in_review' });
+        }
+      }
 
       if (req.body?.status && before?.status && before.status !== row.status) {
         notifyOfferStatusChange(row.id, row.status).catch((e) => {

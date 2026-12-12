@@ -8,6 +8,8 @@ const { FRONTEND_ORIGIN, APP_URL } = require('../../constants/constant');
 // We check information_schema first because MySQL (unlike MariaDB) does NOT
 // support `ADD COLUMN IF NOT EXISTS` — it raises a syntax error.
 const MIGRATIONS = [
+  // The provider's answer to a request to pay in instalments.
+  { table: 'offers', column: 'installment_provider_status', ddl: "installment_provider_status ENUM('approved','rejected') NULL AFTER installment_status" },
   { table: 'payments',      column: 'due_date',          ddl: 'due_date DATETIME NULL AFTER paid_date' },
   { table: 'service_items', column: 'item_type',          ddl: "item_type ENUM('service','package') NOT NULL DEFAULT 'package' AFTER provider_id" },
   { table: 'service_items', column: 'stripe_product_id', ddl: 'stripe_product_id VARCHAR(255) NULL AFTER image_url' },

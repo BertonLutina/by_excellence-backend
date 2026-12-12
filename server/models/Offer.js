@@ -8,7 +8,7 @@ const COLUMNS = [
   'deposit_amount', 'deposit_percentage', 'commission_mode', 'payment_flow',
   'partnership_id', 'partnership_split',
   'conditions', 'valid_until', 'status', 'installment_requested',
-  'installment_count', 'installment_status', 'created_at', 'updated_date',
+  'installment_count', 'installment_status', 'installment_provider_status', 'created_at', 'updated_date',
 ];
 
 const OFFER_STATUS_ALLOWED = new Set([
@@ -61,6 +61,7 @@ class Offer extends BaseModel {
     this.installment_requested = body?.installment_requested;
     this.installment_count = body?.installment_count;
     this.installment_status = body?.installment_status;
+    this.installment_provider_status = body?.installment_provider_status;
     this.created_at = body?.created_at;
     this.updated_date = body?.updated_date;
   }

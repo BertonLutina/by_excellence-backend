@@ -1,7 +1,16 @@
 const jwt = require('jsonwebtoken');
+const { executeSQL } = require('../db/db');
 const { JWT_SECRET } = require('../../constants/constant');
 
-const authenticate = (req, res, next) => {
+/** A client the administrator deactivated loses the sessions already open. */
+async function isDisabledClient(user) {
+  if (user?.role !== 'client') return false;
+  const rows = await executeSQL('SELECT status FROM clients WHERE user_id = ? LIMIT 1', [user.id]);
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  return row?.status === 'inactive';
+}
+
+const authenticate = async (req, res, next) => {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'No token provided' });
@@ -9,12 +18,18 @@ const authenticate = (req, res, next) => {
   const token = header.slice(7);
   if (!JWT_SECRET) return res.status(500).json({ error: 'Server JWT is not configured' });
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    req.user = decoded;
-    next();
+    req.user = jwt.verify(token, JWT_SECRET);
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
+  try {
+    if (await isDisabledClient(req.user)) {
+      return res.status(401).json({ error: 'This account is disabled', code: 'ACCOUNT_DISABLED' });
+    }
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+  return next();
 };
 
 /** Sets req.user if valid token present; does not reject. Use for public GET routes. */

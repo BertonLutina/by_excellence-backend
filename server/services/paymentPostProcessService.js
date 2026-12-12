@@ -3,6 +3,7 @@ const Payment = require('../models/Payment');
 const ServiceRequest = require('../models/ServiceRequest');
 const Offer = require('../models/Offer');
 const paymentCommissionService = require('./paymentCommissionService');
+const { holdPatch } = require('../utils/escrowHold');
 const { computeFinalPaymentDueDate } = require('../utils/paymentWindow');
 const { ensurePaymentInvoiceStored } = require('./invoicePdfService');
 const { notifyRequestStatusChange, notifyInstallmentPaid } = require('./notificationService');
@@ -18,19 +19,23 @@ async function updateServiceRequestStatusAfterPayment(payment, request, { fromWe
   const rid = request.id;
   const oldStatus = request.status;
   let newStatus = oldStatus;
+  // Paid in full but the money is still held: the service is yet to be confirmed.
+  // (A database trigger writes "completed" on the same payment; this replaces it.)
+  const held = payment.escrow_status === 'held';
+  const paidStatus = held ? 'date_confirmed' : 'completed';
 
   if (payment.type === 'deposit') {
     newStatus = 'deposit_paid';
     await ServiceRequest.update(rid, { status: newStatus });
   } else if (payment.type === 'final' || payment.type === 'goods_full') {
-    newStatus = 'completed';
+    newStatus = paidStatus;
     await ServiceRequest.update(rid, { status: newStatus });
   } else if (payment.type === 'installment') {
     if (fromWebhook) {
       const idx = Number(payment.installment_index);
       const total = Number(payment.installment_total);
       if (idx === total && total > 0) {
-        newStatus = 'completed';
+        newStatus = paidStatus;
         await ServiceRequest.update(rid, { status: newStatus });
       }
     } else {
@@ -40,7 +45,7 @@ async function updateServiceRequestStatusAfterPayment(payment, request, { fromWe
         (p) => Number(p.id) === Number(payment.id) || p.status === 'paid'
       );
       if (allPaid) {
-        newStatus = 'completed';
+        newStatus = paidStatus;
         await ServiceRequest.update(rid, { status: newStatus });
       } else if (
         !['deposit_paid', 'date_confirmed', 'final_payment_pending'].includes(request.status)
@@ -51,11 +56,13 @@ async function updateServiceRequestStatusAfterPayment(payment, request, { fromWe
     }
   }
 
-  if (newStatus !== oldStatus) {
+  // "Date confirmed" says nothing about the money: announce the payment instead.
+  const paymentOnly = held && newStatus === 'date_confirmed' && payment.type !== 'deposit';
+  if (newStatus !== oldStatus && !paymentOnly) {
     notifyRequestStatusChange(rid, newStatus).catch((e) => {
       console.warn('[paymentPostProcess] status notify failed:', e.message);
     });
-  } else if (payment.type === 'installment') {
+  } else if (payment.type === 'installment' || paymentOnly) {
     notifyInstallmentPaid(payment).catch((e) => {
       console.warn('[paymentPostProcess] installment notify failed:', e.message);
     });
@@ -130,6 +137,7 @@ async function markPaymentPaid(paymentId, options = {}) {
   // Read before the update: database triggers move the request status during it,
   // and the change would then go unnoticed (no notification, no status e-mail).
   const request = await ServiceRequest.findById(payment.request_id);
+  Object.assign(paidPatch, holdPatch(request));
   await Payment.update(paymentId, paidPatch);
 
   const fresh = await Payment.findById(paymentId);

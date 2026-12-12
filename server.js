@@ -179,6 +179,10 @@ runStartupTasks()
   }
 
   function runAndReschedule() {
+    // Held money is released once the delay after the service has passed.
+    require('./server/controllers/escrowController').runAutoRelease()
+      .then((r) => trace(`[cron] escrow auto-release: ${JSON.stringify(r)}`))
+      .catch((e) => trace(`[cron] escrow auto-release error: ${e.message}`));
     sendPaymentReminders()
       .then((r) => trace(`[cron] payment reminders: ${JSON.stringify(r)}`))
       .catch((e) => trace(`[cron] payment reminders error: ${e.message}`));

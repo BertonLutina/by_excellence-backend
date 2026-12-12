@@ -101,7 +101,7 @@ test('asking to pay in instalments is announced', async () => {
 });
 
 test('the admin answer on instalments is announced to the client', async () => {
-  await updateOffer({ installment_status: 'pending' }, { installment_status: 'approved' }, ADMIN);
+  await updateOffer({ installment_status: 'pending', installment_provider_status: 'approved' }, { installment_status: 'approved' }, ADMIN);
   assert.equal(named('notifyInstallmentDecision').length, 1);
 });
 

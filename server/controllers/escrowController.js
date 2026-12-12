@@ -13,7 +13,13 @@ const Payment = require('../models/Payment');
 const Dispute = require('../models/Dispute');
 const { executeSQL } = require('../db/db');
 const escrow = require('../payments/escrow');
+const ServiceRequest = require('../models/ServiceRequest');
+const { completeIfServiceDone } = require('../services/requestCompletionService');
+const { serviceDayReached } = require('../utils/escrowHold');
+const { notifyDisputeOpened, notifyDisputeResolved, notifyDeliveryConfirmed } = require('../services/notificationService');
 const { isAdmin, isRequestClient, providerIdForUser } = require('../utils/entityAccess');
+
+const warn = (e) => console.warn('[escrow] notification failed:', e.message);
 
 const DEFAULT_HOLD_DAYS = Number(process.env.ESCROW_HOLD_DAYS) || 3;
 
@@ -64,7 +70,16 @@ module.exports = {
       const allowed = isAdmin(req.user) || (await isRequestClient(payment.request_id, req.user?.id));
       if (!allowed) return res.status(403).json({ error: 'Forbidden' });
 
+      if (!isAdmin(req.user) && !serviceDayReached(await ServiceRequest.findById(payment.request_id))) {
+        return res.status(403).json({
+          error: 'The service has not taken place yet',
+          code: 'SERVICE_NOT_YET_DELIVERED',
+        });
+      }
+
       const next = await applyAndSave(payment, escrow.ESCROW_EVENT.CONFIRM_DELIVERY);
+      notifyDeliveryConfirmed(payment).catch(warn);
+      await completeIfServiceDone(payment.request_id).catch(warn);
       return res.json({ escrow_status: next, ...settlementDue(payment) });
     } catch (err) {
       return res.status(err.statusCode || 500).json({ error: err.message, code: err.code });
@@ -92,6 +107,7 @@ module.exports = {
         reason: String(req.body?.reason || '').slice(0, 2000),
         status: 'open',
       });
+      notifyDisputeOpened(dispute).catch(warn);
       return res.status(201).json({ escrow_status: next, dispute });
     } catch (err) {
       return res.status(err.statusCode || 500).json({ error: err.message, code: err.code });
@@ -122,6 +138,9 @@ module.exports = {
           resolved_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
         });
       }
+
+      notifyDisputeResolved(payment, resolution).catch(warn);
+      await completeIfServiceDone(payment.request_id).catch(warn);
 
       const settlement = resolution === 'release' ? settlementDue(payment) : { paid_out: false, provider_net_due: false };
       return res.json({ escrow_status: next, resolution, ...settlement });
@@ -160,6 +179,7 @@ module.exports = {
       try {
         await applyAndSave(p, escrow.ESCROW_EVENT.AUTO_RELEASE);
         released += 1;
+        await completeIfServiceDone(p.request_id);
       } catch (err) {
         console.warn(`[escrow] auto-release failed for payment ${p.id}:`, err.message);
       }

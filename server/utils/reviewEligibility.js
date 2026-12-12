@@ -10,10 +10,12 @@
  *   1. rating is an integer 1–5
  *   2. the service request exists and belongs to this client
  *   3. (if a provider is asserted) it matches the request's provider
- *   4. the request is completed
+ *   4. the request is completed and its service day has come
  *   5. at least one payment for it is paid (or its escrow was released)
  *   6. the client hasn't already reviewed this request
  */
+
+const { serviceDayReached } = require('./escrowHold');
 
 const REVIEW_REJECTION = Object.freeze({
   BAD_RATING: 'bad_rating',
@@ -21,6 +23,7 @@ const REVIEW_REJECTION = Object.freeze({
   NOT_YOUR_REQUEST: 'not_your_request',
   WRONG_PROVIDER: 'wrong_provider',
   NOT_COMPLETED: 'not_completed',
+  SERVICE_NOT_DONE: 'service_not_done',
   NOT_PAID: 'not_paid',
   ALREADY_REVIEWED: 'already_reviewed',
 });
@@ -58,6 +61,9 @@ function assessReviewEligibility(ctx = {}) {
   }
   if (request.status !== 'completed') {
     return { ok: false, reason: REVIEW_REJECTION.NOT_COMPLETED };
+  }
+  if (!serviceDayReached(request)) {
+    return { ok: false, reason: REVIEW_REJECTION.SERVICE_NOT_DONE };
   }
   if (!Array.isArray(payments) || !payments.some(isPaid)) {
     return { ok: false, reason: REVIEW_REJECTION.NOT_PAID };

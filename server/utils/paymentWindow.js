@@ -29,4 +29,27 @@ function getPaymentWindowStatus(eventDate) {
   return { status: 'open', daysUntilEvent, dueDate };
 }
 
-module.exports = { computeFinalPaymentDueDate, getPaymentWindowStatus, WINDOW_OPEN_DAYS, WINDOW_CLOSE_DAYS };
+/** A calendar day as a UTC timestamp, from a DATE column or an ISO string. */
+function dayOf(value) {
+  if (!value) return null;
+  if (value instanceof Date) return Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
+  const [y, m, d] = String(value).slice(0, 10).split('-').map(Number);
+  return y && m && d ? Date.UTC(y, m - 1, d) : null;
+}
+
+const toSqlEndOfDay = (day) => `${new Date(day).toISOString().slice(0, 10)} 23:59:59`;
+
+/**
+ * Due date of instalment `index` of `total`: spread evenly from today, the last
+ * one WINDOW_CLOSE_DAYS before the event. Null when the event has no date.
+ */
+function installmentDueDate(eventDate, index, total, now = new Date()) {
+  const event = dayOf(eventDate);
+  if (event == null) return null;
+  const today = dayOf(now.toISOString());
+  const last = Math.max(today, event - WINDOW_CLOSE_DAYS * 86400000);
+  const days = Math.round(((last - today) / 86400000) * (Number(index) || 1) / (Number(total) || 1));
+  return toSqlEndOfDay(today + days * 86400000);
+}
+
+module.exports = { dayOf, toSqlEndOfDay, installmentDueDate, computeFinalPaymentDueDate, getPaymentWindowStatus, WINDOW_OPEN_DAYS, WINDOW_CLOSE_DAYS };
