@@ -1,4 +1,5 @@
 const Payment = require('../models/Payment');
+const Offer = require('../models/Offer');
 
 const MIN_AMOUNT_EUR = 0.5;
 
@@ -15,12 +16,18 @@ function validateStripeAmount(payment) {
 }
 
 /**
- * Enforce same order as ClientRequestDetail: deposit before final / tranches; tranche N-1 before N.
+ * Enforce same order as ClientRequestDetail: offer accepted before anything;
+ * deposit before final / tranches; tranche N-1 before N.
  * @param {import('../models/Payment')} payment
  * @returns {Promise<string|null>}
  */
 async function assertPaymentOrderForCheckout(payment) {
   const rid = payment.request_id;
+
+  if (payment.offer_id != null) {
+    const offer = await Offer.findById(payment.offer_id);
+    if (offer?.status !== 'accepted') return "Acceptez l'offre avant de payer.";
+  }
 
   if (payment.type === 'final') {
     const deposits = await Payment.findAll({ filters: { request_id: rid, type: 'deposit' }, limit: 20 });
