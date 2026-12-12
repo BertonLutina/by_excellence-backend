@@ -5,6 +5,7 @@ const { jsPDF } = require('jspdf');
 const Payment = require('../models/Payment');
 const ServiceRequest = require('../models/ServiceRequest');
 const Offer = require('../models/Offer');
+const { lineAmount } = require('../utils/offerFinancials');
 
 function parseOfferItems(items) {
   if (!items) return [];
@@ -51,228 +52,236 @@ function billingLines(request, client, clientUser) {
   ].filter(Boolean);
 }
 
+const SELLER = {
+  name: 'By Excellence AS',
+  address: ['Nieuwstraat 19', '9552 Borsbeke (Herzele), Belgique'],
+  vat: 'BE 1029.915.811',
+  email: 'info@byexcellence-as.com',
+  site: 'byexcellence-as.com',
+};
+/** Prices are taken as VAT included: the invoice never changes what was paid. */
+const VAT_RATE_PERCENT = 21;
+
+const NAVY = [10, 10, 92];
+const GREY = [105, 105, 115];
+const INK = [30, 30, 35];
+const LINE = [218, 218, 224];
+const PAGE = { width: 210, margin: 18, bottom: 268 };
+const RIGHT = PAGE.width - PAGE.margin;
+
+/** 1150 -> "1 150,00 €". Helvetica has no narrow no-break space, so no toLocaleString. */
+function money(value) {
+  const [whole, cents] = Number(value || 0).toFixed(2).split('.');
+  return `${whole.replace(/\B(?=(\d{3})+$)/g, ' ')},${cents} €`;
+}
+
+const day = (value) => (value ? new Date(value) : new Date()).toLocaleDateString('fr-FR');
+
+const METHODS = { card: 'Carte', cash: 'Espèces', bank_transfer: 'Virement' };
+
+function paymentLabel(payment) {
+  if (payment.type === 'deposit') return 'Acompte';
+  if (payment.type === 'installment') return `Tranche ${payment.installment_index}/${payment.installment_total}`;
+  if (payment.type === 'goods_full') return 'Paiement de la commande';
+  return 'Solde final';
+}
+
+/** The lines of the service: offer items, plus the commission when it sits on top. */
+function serviceRows(offer) {
+  const rows = parseOfferItems(offer?.items).map((item) => {
+    const quantity = item?.item_type === 'good' ? Math.max(1, Number(item.quantity) || 1) : 1;
+    const amount = lineAmount(item);
+    return { label: String(item.label || 'Prestation'), quantity, unit: amount / quantity, amount };
+  });
+  if (rows.length === 0) return rows;
+  const commission = Number(offer.total_amount || 0) - rows.reduce((sum, row) => sum + row.amount, 0);
+  if (offer.commission_mode === 'on_top' && commission > 0.005) {
+    rows.push({ label: 'Commission plateforme', quantity: 1, unit: commission, amount: commission });
+  }
+  return rows;
+}
+
+/** Text in one call: size, weight, colour, alignment. */
+function write(doc, text, x, y, { size = 9.5, bold = false, color = INK, align = 'left' } = {}) {
+  doc.setFontSize(size);
+  doc.setFont('helvetica', bold ? 'bold' : 'normal');
+  doc.setTextColor(...color);
+  doc.text(text, x, y, { align });
+}
+
+function rule(doc, y, color = LINE, width = 0.2, from = PAGE.margin) {
+  doc.setDrawColor(...color);
+  doc.setLineWidth(width);
+  doc.line(from, y, RIGHT, y);
+}
+
+function drawHeader(doc, payment, request, invoiceNumber) {
+  const logo = loadBrandLogoDataUrl();
+  if (logo) {
+    // The file is a 2000x2000 square; the laurel fills only the band from 42 % to 58 %.
+    const size = 46;
+    doc.addImage(logo, 'PNG', PAGE.margin - 0.7, 14 - size * 0.42, size, size);
+  }
+  write(doc, 'BY EXCELLENCE', PAGE.margin, 28, { size: 15, bold: true, color: NAVY });
+  write(doc, 'AFRICAN SERVICES', PAGE.margin, 33, { size: 8, color: NAVY });
+  const lines = [SELLER.name, ...SELLER.address, `TVA ${SELLER.vat}`, `${SELLER.email} · ${SELLER.site}`];
+  lines.forEach((line, i) => write(doc, line, PAGE.margin, 40 + i * 4.3, { size: 8.5, color: GREY }));
+
+  write(doc, 'FACTURE', RIGHT, 22, { size: 24, bold: true, color: NAVY, align: 'right' });
+  const meta = [
+    ['N° de facture', invoiceNumber],
+    ['Date', day(payment.paid_date)],
+    ['Demande', `#${request.id}`],
+    ['Paiement', METHODS[payment.payment_method] || 'Carte'],
+  ];
+  meta.forEach(([label, value], i) => {
+    write(doc, label, RIGHT - 34, 31 + i * 5, { color: GREY, align: 'right' });
+    write(doc, String(value), RIGHT, 31 + i * 5, { bold: true, align: 'right' });
+  });
+  if (isTestPayment(payment)) {
+    // A test invoice must never pass for a real one.
+    doc.setDrawColor(190, 30, 30);
+    doc.setLineWidth(0.6);
+    doc.rect(RIGHT - 52, 52, 52, 9);
+    write(doc, 'TEST - SANS VALEUR', RIGHT - 26, 58, { size: 11, bold: true, color: [190, 30, 30], align: 'center' });
+  }
+  rule(doc, 66, NAVY, 0.7);
+  return 75;
+}
+
+/** A titled address block; returns the y under it. */
+function drawParty(doc, title, lines, x, y) {
+  write(doc, title, x, y, { size: 8, bold: true, color: GREY });
+  let next = y + 6;
+  lines.forEach((line, i) => {
+    const wrapped = doc.splitTextToSize(line, 80);
+    write(doc, wrapped, x, next, { size: i === 0 ? 11 : 9.5, bold: i === 0 });
+    next += wrapped.length * 4.8;
+  });
+  return next;
+}
+
+function drawTableHead(doc, y) {
+  doc.setFillColor(242, 242, 246);
+  doc.rect(PAGE.margin, y, RIGHT - PAGE.margin, 9, 'F');
+  const head = { size: 8, bold: true, color: GREY };
+  write(doc, 'DESCRIPTION', PAGE.margin + 3, y + 6, head);
+  write(doc, 'QTÉ', 128, y + 6, { ...head, align: 'right' });
+  write(doc, 'PRIX UNITAIRE', 160, y + 6, { ...head, align: 'right' });
+  write(doc, 'MONTANT', RIGHT - 3, y + 6, { ...head, align: 'right' });
+  return y + 15;
+}
+
+/** Starts a new page when `height` no longer fits on this one. */
+function room(doc, y, height, redraw) {
+  if (y + height <= PAGE.bottom) return y;
+  doc.addPage();
+  return redraw ? redraw(doc, 20) : 24;
+}
+
 /**
  * @returns {Promise<string>} data URL (application/pdf)
  */
 async function buildInvoiceDataUrl(payment, request, offer, extras = {}) {
   const { client = null, clientUser = null, provider = null } = extras;
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
-  const pageW = 210;
-  const margin = 20;
-  const logo = loadBrandLogoDataUrl();
+  const invoiceNumber = invoiceNumberForPayment(payment);
+  const paid = Number(payment.amount);
+  const isCompany = Boolean(client?.company_name || client?.vat_number);
 
-  doc.setFillColor(61, 66, 99);
-  doc.rect(0, 0, pageW, 48, 'F');
+  let y = drawHeader(doc, payment, request, invoiceNumber);
 
-  let textX = margin;
-  if (logo) {
-    try {
-      doc.addImage(logo, 'PNG', margin, 10, 14, 14);
-      textX = margin + 18;
-    } catch {
-      textX = margin;
-    }
-  }
+  const billed = billingLines(request, client, clientUser);
+  const providerLines = [
+    request.provider_name || provider?.display_name || '-',
+    provider?.vat_number ? `TVA : ${String(provider.vat_number).trim()}` : '',
+    provider?.siret ? `BCE : ${String(provider.siret).trim()}` : '',
+  ].filter(Boolean);
+  const left = drawParty(doc, 'FACTURÉ À', billed.length ? billed : ['-'], PAGE.margin, y);
+  const right = drawParty(doc, 'PRESTATION RÉALISÉE PAR', providerLines, 118, y);
+  y = Math.max(left, right) + 8;
 
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(16);
-  doc.setFont('helvetica', 'bold');
-  doc.text('By Excellence AS', textX, 16);
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.text('By Excellence African Services', textX, 21);
-  doc.text('Nieuwstraat 19, 9552 Borsbeke (Herzele), Belgique', textX, 27);
-  doc.text('N° entreprise / TVA : BE 1029.915.811  ·  Assujetti à la TVA', textX, 32);
-  doc.text('info@byexcellence-as.com  ·  byexcellence-as.com', textX, 37);
-
-  doc.setFontSize(14);
-  doc.setFont('helvetica', 'bold');
-  doc.text('FACTURE', pageW - margin - 30, 18);
-  if (isTestPayment(payment)) {
-    // A test invoice must never pass for a real one.
-    // Same white as the header around it.
-    doc.setFontSize(12);
-    doc.text('TEST - SANS VALEUR', pageW / 2, 8, { align: 'center' });
-  }
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'normal');
-
-  const idStr = String(payment.id);
-  const invoiceNumber = `FAC-${idStr.slice(-8).toUpperCase()}`;
-  doc.text(`N° ${invoiceNumber}`, pageW - margin - 30, 26);
-  const paidDate = payment.paid_date ? new Date(payment.paid_date) : new Date();
-  doc.text(`Date : ${paidDate.toLocaleDateString('fr-FR')}`, pageW - margin - 30, 33);
-
-  let y = 60;
-  doc.setTextColor(61, 66, 99);
-  doc.setFontSize(11);
-  doc.setFont('helvetica', 'bold');
-  doc.text('FACTURÉ À', margin, y);
-  y += 7;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.setTextColor(50, 50, 50);
-  for (const line of billingLines(request, client, clientUser)) {
-    // Kept to the left column so it never runs into the provider block.
-    const wrapped = doc.splitTextToSize(line, 80);
-    doc.text(wrapped, margin, y);
-    y += wrapped.length * 6;
-  }
-
-  let yP = 60;
-  doc.setTextColor(61, 66, 99);
-  doc.setFontSize(11);
-  doc.setFont('helvetica', 'bold');
-  doc.text('PRESTATAIRE', pageW / 2 + 10, yP);
-  yP += 7;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.setTextColor(50, 50, 50);
-  doc.text(request.provider_name || provider?.display_name || '', pageW / 2 + 10, yP);
-  yP += 6;
-  if (provider?.vat_number) {
-    doc.text(`TVA : ${String(provider.vat_number).trim()}`, pageW / 2 + 10, yP);
-    yP += 6;
-  }
-  if (provider?.siret) {
-    doc.text(`BCE : ${String(provider.siret).trim()}`, pageW / 2 + 10, yP);
-    yP += 6;
-  }
-  if (provider?.phone) {
-    doc.text(String(provider.phone).trim(), pageW / 2 + 10, yP);
-    yP += 6;
-  }
-
-  y = Math.max(y, yP) + 10;
-  doc.setDrawColor(212, 168, 72);
-  doc.setLineWidth(0.5);
-  doc.line(margin, y, pageW - margin, y);
-  y += 10;
-
-  doc.setTextColor(61, 66, 99);
-  doc.setFontSize(11);
-  doc.setFont('helvetica', 'bold');
-  doc.text('PRESTATION', margin, y);
-  y += 7;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.setTextColor(50, 50, 50);
-
-  const descLines = doc.splitTextToSize(request.service_description || '', pageW - margin * 2);
-  doc.text(descLines, margin, y);
-  y += descLines.length * 5 + 8;
-
+  const subject = doc.splitTextToSize(String(request.service_description || 'Prestation'), RIGHT - PAGE.margin - 20);
+  write(doc, 'Objet', PAGE.margin, y, { bold: true });
+  write(doc, subject, PAGE.margin + 20, y);
+  y += subject.length * 4.8 + 2;
   if (request.confirmed_date) {
-    doc.text(
-      `Date de prestation : ${new Date(request.confirmed_date).toLocaleDateString('fr-FR', {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      })}`,
-      margin,
-      y
-    );
-    y += 10;
+    write(doc, 'Date', PAGE.margin, y, { bold: true });
+    write(doc, day(request.confirmed_date), PAGE.margin + 20, y);
+    y += 6;
+  }
+  y = drawTableHead(doc, y + 3);
+
+  const rows = serviceRows(offer);
+  const lines = rows.length ? rows : [{ label: paymentLabel(payment), quantity: 1, unit: paid, amount: paid }];
+  for (const row of lines) {
+    const label = doc.splitTextToSize(row.label, 95);
+    y = room(doc, y, label.length * 4.8 + 4, drawTableHead);
+    write(doc, label, PAGE.margin + 3, y);
+    write(doc, String(row.quantity), 128, y, { align: 'right' });
+    write(doc, money(row.unit), 160, y, { align: 'right' });
+    write(doc, money(row.amount), RIGHT - 3, y, { align: 'right' });
+    y += label.length * 4.8;
+    rule(doc, y - 1);
+    y += 5;
   }
 
-  y += 4;
-  doc.setFillColor(61, 66, 99);
-  doc.rect(margin, y, pageW - margin * 2, 10, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Description', margin + 4, y + 7);
-  doc.text('Montant', pageW - margin - 30, y + 7);
-  y += 10;
-
-  doc.setFillColor(245, 245, 250);
-  doc.rect(margin, y, pageW - margin * 2, 12, 'F');
-  doc.setTextColor(50, 50, 50);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-
-  let paymentLabel = 'Paiement final';
-  if (payment.type === 'deposit') paymentLabel = 'Acompte';
-  else if (payment.type === 'installment')
-    paymentLabel = `Tranche ${payment.installment_index}/${payment.installment_total}`;
-
-  const amt = Number(payment.amount);
-  doc.text(paymentLabel, margin + 4, y + 8);
-  doc.text(`${amt.toFixed(2)} €`, pageW - margin - 30, y + 8);
-  y += 12;
-
-  const items = offer ? parseOfferItems(offer.items) : [];
-  if (items.length > 0) {
+  // The totals stay together on one page.
+  y = room(doc, y, 62);
+  const total = (label, value, { bold = false, color = INK } = {}) => {
+    write(doc, label, 122, y, { bold, color: bold ? color : GREY });
+    write(doc, money(value), RIGHT - 3, y, { bold, color, align: 'right' });
     y += 6;
-    doc.setTextColor(61, 66, 99);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.text("Détail de l'offre :", margin, y);
-    y += 6;
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(100, 100, 100);
-    for (const item of items) {
-      doc.text(`• ${item.label || ''}`, margin + 4, y);
-      doc.text(`${Number(item.price || 0).toFixed(2)} €`, pageW - margin - 30, y);
-      y += 6;
-    }
-    const commission =
-      Number(offer.total_amount || 0) - items.reduce((sum, item) => sum + Number(item.price || 0), 0);
-    if (offer.commission_mode === 'on_top' && commission > 0.005) {
-      doc.text('• Commission plateforme', margin + 4, y);
-      doc.text(`${commission.toFixed(2)} €`, pageW - margin - 30, y);
-      y += 6;
-    }
-    y += 4;
-    doc.setDrawColor(200, 200, 200);
-    doc.line(margin, y, pageW - margin, y);
-    y += 6;
-    doc.setTextColor(80, 80, 80);
-    doc.text('Total de la prestation :', margin + 4, y);
-    doc.text(`${Number(offer.total_amount || 0).toFixed(2)} €`, pageW - margin - 30, y);
+  };
+  y += 2;
+  if (rows.length) total('Total de la prestation', offer.total_amount);
+  total(`Cette facture : ${paymentLabel(payment)}`, paid);
+  if (isCompany) {
+    const ht = Math.round((paid / (1 + VAT_RATE_PERCENT / 100)) * 100) / 100;
+    total('Total HT', ht);
+    total(`TVA ${VAT_RATE_PERCENT} %`, paid - ht);
   }
+  rule(doc, y - 2, NAVY, 0.7, 118);
+  y += 5;
+  write(doc, isCompany ? 'Total TTC payé' : 'Total payé (TVA comprise)', 122, y, { size: 11, bold: true, color: NAVY });
+  write(doc, money(paid), RIGHT - 3, y, { size: 13, bold: true, color: NAVY, align: 'right' });
+  y += 14;
+  doc.setDrawColor(20, 130, 60);
+  doc.setLineWidth(0.6);
+  doc.rect(PAGE.margin, y - 7, 62, 11);
+  write(doc, `PAYÉ le ${day(payment.paid_date)}`, PAGE.margin + 31, y, { size: 11, bold: true, color: [20, 130, 60], align: 'center' });
 
-  y += 16;
-  doc.setFillColor(212, 168, 72);
-  doc.rect(pageW - margin - 70, y, 70, 16, 'F');
-  doc.setTextColor(61, 66, 99);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.text('TOTAL PAYÉ', pageW - margin - 66, y + 7);
-  doc.text(`${amt.toFixed(2)} €`, pageW - margin - 66, y + 14);
-
-  y += 24;
-  doc.setFillColor(220, 255, 220);
-  doc.roundedRect(margin, y, 50, 10, 2, 2, 'F');
-  doc.setTextColor(0, 150, 50);
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'bold');
-  doc.text('PAYÉ', margin + 14, y + 7);
-
-  const footerY = 280;
-  doc.setDrawColor(212, 168, 72);
-  doc.setLineWidth(0.5);
-  doc.line(margin, footerY, pageW - margin, footerY);
-  doc.setTextColor(150, 150, 150);
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.text(
-    'By Excellence AS — Nieuwstraat 19, 9552 Borsbeke (Herzele) — TVA BE 1029.915.811',
-    margin,
-    footerY + 6
-  );
-  doc.text(
-    `Facture générée le ${new Date().toLocaleDateString('fr-FR')} | Référence : ${invoiceNumber}`,
-    margin,
-    footerY + 12
-  );
+  const pages = doc.getNumberOfPages();
+  for (let page = 1; page <= pages; page += 1) {
+    doc.setPage(page);
+    rule(doc, 278);
+    write(doc, `${SELLER.name} · ${SELLER.address.join(', ')} · TVA ${SELLER.vat}`, PAGE.width / 2, 283, { size: 8, color: GREY, align: 'center' });
+    write(doc, `Facture ${invoiceNumber} · Page ${page}/${pages}`, PAGE.width / 2, 288, { size: 8, color: GREY, align: 'center' });
+  }
 
   return doc.output('datauristring');
 }
 
 function invoiceNumberForPayment(payment) {
   return `FAC-${String(payment.id).slice(-8).toUpperCase()}`;
+}
+
+/**
+ * The client of a request. client_id normally holds a user id; old rows hold a
+ * clients.id. The request's e-mail settles which one a given number means.
+ */
+async function requestClient(request, Client, User) {
+  if (!request.client_id) return { client: null, clientUser: null };
+  const email = (value) => String(value || '').trim().toLowerCase();
+  const found = [];
+  for (const find of [Client.findByUserId, Client.findById]) {
+    const client = await find(request.client_id);
+    if (!client) continue;
+    const match = { client, clientUser: client.user_id ? await User.findById(client.user_id) : null };
+    if (email(match.clientUser?.email) === email(request.client_email)) return match;
+    found.push(match);
+  }
+  return found[0] || { client: null, clientUser: null };
 }
 
 async function loadInvoiceContext(paymentId) {
@@ -286,8 +295,7 @@ async function loadInvoiceContext(paymentId) {
   const User = require('../models/User');
   const Provider = require('../models/Provider');
 
-  const client = request.client_id ? await Client.findById(request.client_id) : null;
-  const clientUser = client?.user_id ? await User.findById(client.user_id) : null;
+  const { client, clientUser } = await requestClient(request, Client, User);
   const offer = payment.offer_id ? await Offer.findById(payment.offer_id) : null;
   const providerId = payment.provider_id || offer?.provider_id || request.provider_id;
   const provider = providerId ? await Provider.findById(providerId) : null;
@@ -355,23 +363,10 @@ async function generateInvoicePdfForPayment(paymentId, ctx) {
     return { ok: false, code: 403, error: 'Forbidden' };
   }
 
-  if (payment.invoice_url) {
-    return {
-      ok: true,
-      url: payment.invoice_url,
-      success: true,
-      invoiceNumber: invoiceNumberForPayment(payment),
-    };
-  }
-
-  const ensured = await ensurePaymentInvoiceStored(paymentId);
-  if (!ensured.ok) return ensured;
-  return {
-    ok: true,
-    url: ensured.publicUrl || `data:application/pdf;base64,${ensured.buffer.toString('base64')}`,
-    success: true,
-    invoiceNumber: ensured.invoiceNumber,
-  };
+  // The PDF itself, never a link: the stored copy is not reachable from the web,
+  // and an invoice holds personal data.
+  const dataUrl = await buildInvoiceDataUrl(payment, request, offer, { client, clientUser, provider });
+  return { ok: true, url: dataUrl, success: true, invoiceNumber: invoiceNumberForPayment(payment) };
 }
 
 module.exports = {

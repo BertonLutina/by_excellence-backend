@@ -5,7 +5,7 @@ const Offer = require('../models/Offer');
 const paymentCommissionService = require('./paymentCommissionService');
 const { computeFinalPaymentDueDate } = require('../utils/paymentWindow');
 const { ensurePaymentInvoiceStored } = require('./invoicePdfService');
-const { notifyRequestStatusChange } = require('./notificationService');
+const { notifyRequestStatusChange, notifyInstallmentPaid } = require('./notificationService');
 
 function mysqlDateTime(iso) {
   if (!iso) return new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -54,6 +54,10 @@ async function updateServiceRequestStatusAfterPayment(payment, request, { fromWe
   if (newStatus !== oldStatus) {
     notifyRequestStatusChange(rid, newStatus).catch((e) => {
       console.warn('[paymentPostProcess] status notify failed:', e.message);
+    });
+  } else if (payment.type === 'installment') {
+    notifyInstallmentPaid(payment).catch((e) => {
+      console.warn('[paymentPostProcess] installment notify failed:', e.message);
     });
   }
 }
@@ -123,10 +127,12 @@ async function markPaymentPaid(paymentId, options = {}) {
   };
   if (paidPatch.payment_method === 'cash' || !options.fromWebhook) paidPatch.stripe_fee_amount = 0;
   paidPatch.production = paidAsProduction(options);
+  // Read before the update: database triggers move the request status during it,
+  // and the change would then go unnoticed (no notification, no status e-mail).
+  const request = await ServiceRequest.findById(payment.request_id);
   await Payment.update(paymentId, paidPatch);
 
   const fresh = await Payment.findById(paymentId);
-  const request = await ServiceRequest.findById(fresh.request_id);
 
   await updateServiceRequestStatusAfterPayment(fresh, request, {
     fromWebhook: Boolean(options.fromWebhook),

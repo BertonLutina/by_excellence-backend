@@ -117,6 +117,9 @@ const providersByUser = (map) => [
 //    (le trou le plus grave : un client pouvait réécrire le prix d'un prestataire)
 // ===========================================================================
 
+const { ownedRequestSql } = require('../utils/requestClient');
+const flat = (sql) => String(sql).replace(/\s+/g, ' ');
+
 test('service-items PUT: un compte client ne peut pas modifier une prestation → 403, aucun Stripe', async (t) => {
   let updateCalled = false;
   withStubs(t, [ServiceItem, {
@@ -477,9 +480,8 @@ test('offers GET liste: un client ne voit que les offres de ses demandes (match 
 
   assert.equal(res.statusCode, 200);
   const call = sqlCalls.find((c) => c.sql.includes('FROM `offers` o'));
-  assert.ok(call.sql.includes('r.client_id = ?'));
-  assert.ok(call.sql.includes('SELECT id FROM clients WHERE user_id = ?'), 'legacy clients.id ↔ users.id');
-  assert.deepEqual(call.params.map(String), ['99', '50', '50']);
+  assert.ok(flat(call.sql).includes(flat(ownedRequestSql('r'))), 'même règle que la vérification à l’unité');
+  assert.deepEqual(call.params.map(String), ['99', '50']);
 });
 
 test('offers GET /offers/:id: un tiers → 403', async (t) => {

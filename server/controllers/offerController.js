@@ -1,3 +1,4 @@
+const { ownedRequestSql } = require('../utils/requestClient');
 const createEntityController = require('./createEntityController');
 const Offer = require('../models/Offer');
 const ServiceRequest = require('../models/ServiceRequest');
@@ -125,9 +126,9 @@ module.exports = {
         conditions.push('o.provider_id = ?');
         values.push(pid);
       } else {
-        // client (and any other role): own requests only. Legacy-safe client_id match.
-        conditions.push('(r.client_id = ? OR r.client_id IN (SELECT id FROM clients WHERE user_id = ?))');
-        values.push(userId, userId);
+        // client (and any other role): own requests only.
+        conditions.push(ownedRequestSql('r'));
+        values.push(userId);
       }
 
       const where = `WHERE ${conditions.join(' AND ')}`;

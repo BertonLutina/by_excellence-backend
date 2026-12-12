@@ -1,3 +1,4 @@
+const { ownedRequestSql } = require('../utils/requestClient');
 const createEntityController = require('./createEntityController');
 const ServiceRequest = require('../models/ServiceRequest');
 const Offer = require('../models/Offer');
@@ -180,16 +181,15 @@ const getAll = async (req, res) => {
         if (ownPid == null) return res.json([]);
         providerScope = ownPid; // force self, whatever ?provider_id= was passed
       } else {
-        // client (and any other non-privileged role): own requests only,
-        // legacy-safe for client_id pointing at clients.id instead of users.id.
+        // client (and any other non-privileged role): own requests only.
         const { sortCol, sortDir } = resolveSortColumn(sort, 'DESC', REQUEST_SORT_COLUMNS);
         const safeLimit = Number(limit) || 100;
         const safeOffset = Number(offset) || 0;
         rows = await executeSQL(
           `SELECT * FROM service_requests
-           WHERE client_id = ? OR client_id IN (SELECT id FROM clients WHERE user_id = ?)
+           WHERE ${ownedRequestSql('service_requests')}
            ORDER BY \`${sortCol}\` ${sortDir} LIMIT ${safeLimit} OFFSET ${safeOffset}`,
-          [callerId, callerId]
+          [callerId]
         );
       }
     }

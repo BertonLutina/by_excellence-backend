@@ -1,3 +1,4 @@
+const { resolveClientUserId } = require('../utils/requestClient');
 const createEntityController = require('./createEntityController');
 const Review = require('../models/Review');
 const Payment = require('../models/Payment');
@@ -55,7 +56,8 @@ module.exports = {
         ]);
 
         const verdict = assessReviewEligibility({
-          request,
+          // Who the request belongs to, whichever kind of number it stores.
+          request: request && { ...request, client_id: await resolveClientUserId(request) },
           payments,
           existingReviews,
           clientId: req.user?.id,

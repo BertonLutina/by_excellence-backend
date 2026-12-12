@@ -1,5 +1,6 @@
 const { executeSQL } = require('../db/db');
 const sseBus = require('../realtime/sseBus');
+const { resolveClientUserId: getClientUserId } = require('../utils/requestClient');
 const ServiceRequest = require('../models/ServiceRequest');
 const Offer = require('../models/Offer');
 const Payment = require('../models/Payment');
@@ -49,14 +50,6 @@ function appBase() {
 async function getAdminUserIds() {
   const rows = await executeSQL(`SELECT user_id FROM admins WHERE status = 'active'`);
   return [...new Set((Array.isArray(rows) ? rows : []).map((r) => Number(r.user_id)).filter(Boolean))];
-}
-
-async function getClientUserId(request) {
-  if (!request?.client_id) return null;
-  const direct = Number(request.client_id);
-  const rows = await executeSQL('SELECT user_id FROM clients WHERE id = ?', [request.client_id]);
-  const legacyUid = (Array.isArray(rows) ? rows[0] : rows)?.user_id;
-  return legacyUid ? Number(legacyUid) : direct;
 }
 
 async function getProviderUserId(providerId) {
@@ -657,6 +650,27 @@ async function notifyInstallmentRequested(offer) {
   }
 }
 
+/** An instalment that does not change the request status still has to be announced. */
+async function notifyInstallmentPaid(payment) {
+  if (!payment?.request_id) return;
+  const request = await ServiceRequest.findById(payment.request_id);
+  if (!request) return;
+  const targets = [
+    ['client', await getClientUserId(request)],
+    ['provider', await getProviderUserId(request.provider_id)],
+    ...(await getAdminUserIds()).map((id) => ['admin', id]),
+  ];
+  for (const [role, userId] of targets) {
+    if (!userId) continue;
+    await insertNotification(userId, {
+      type: 'payment_received',
+      title: `💳 Tranche ${payment.installment_index}/${payment.installment_total} reçue`,
+      body: `${Number(payment.amount).toFixed(2)} € — demande #${shortRef(payment.request_id)}`,
+      payload: { request_id: payment.request_id, href: detailUrlForRole(role, payment.request_id) },
+    });
+  }
+}
+
 async function notifyInstallmentDecision(offer) {
   if (!offer?.request_id) return;
   const request = await ServiceRequest.findById(offer.request_id);
@@ -715,6 +729,7 @@ async function notifyReviewPublished(review) {
 module.exports = {
   notifyInstallmentRequested,
   notifyInstallmentDecision,
+  notifyInstallmentPaid,
   notifyProfileReviewed,
   notifyPayoutSent,
   notifyReviewPublished,

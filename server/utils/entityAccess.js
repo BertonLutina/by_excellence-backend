@@ -2,6 +2,7 @@
  * Object-level authorization helpers (anti-IDOR).
  * Centralizes "does this user own this row?" checks used by entity controllers.
  */
+const { resolveClientUserId } = require('./requestClient');
 const { executeSQL } = require('../db/db');
 
 const isAdmin = (user) => user?.role === 'admin';
@@ -14,19 +15,13 @@ async function providerIdForUser(userId) {
   return r?.id != null ? Number(r.id) : null;
 }
 
-/**
- * True if userId is the client of the service request.
- * Resilient to legacy data where client_id may be clients.id instead of users.id.
- */
+/** True if userId is the client of the service request (see utils/requestClient). */
 async function isRequestClient(requestId, userId) {
   if (requestId == null || userId == null) return false;
-  const rows = await executeSQL('SELECT client_id FROM service_requests WHERE id = ? LIMIT 1', [requestId]);
+  const rows = await executeSQL('SELECT client_email, client_id FROM service_requests WHERE id = ? LIMIT 1', [requestId]);
   const sr = Array.isArray(rows) ? rows[0] : rows;
   if (!sr) return false;
-  if (Number(sr.client_id) === Number(userId)) return true;
-  const legacy = await executeSQL('SELECT user_id FROM clients WHERE id = ? LIMIT 1', [sr.client_id]);
-  const l = Array.isArray(legacy) ? legacy[0] : legacy;
-  return l?.user_id != null && Number(l.user_id) === Number(userId);
+  return (await resolveClientUserId(sr)) === Number(userId);
 }
 
 /** True if the offer belongs to the provider owned by userId. */

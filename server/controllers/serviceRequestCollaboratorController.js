@@ -1,3 +1,4 @@
+const { resolveClientUserId } = require('../utils/requestClient');
 const { executeSQL } = require('../db/db');
 const ServiceRequest = require('../models/ServiceRequest');
 const {
@@ -23,7 +24,7 @@ async function assertCanViewRequest(req, request) {
   if (!request) return false;
   if (req.user?.role === 'admin') return true;
   if (req.user?.role === 'client') {
-    return Number(request.client_id) === Number(req.user.id);
+    return (await resolveClientUserId(request)) === Number(req.user.id);
   }
   if (req.user?.role === 'provider') {
     const pid = await providerIdForUser(req.user.id);

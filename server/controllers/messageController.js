@@ -4,6 +4,7 @@ const ServiceRequest = require('../models/ServiceRequest');
 const Offer = require('../models/Offer');
 const { executeSQL } = require('../db/db');
 const sseBus = require('../realtime/sseBus');
+const { resolveClientUserId } = require('../utils/requestClient');
 const { sendMail } = require('../utils/mailer');
 const User = require('../models/User');
 const { notifyNewMessage, detailUrlForRole } = require('../services/notificationService');
@@ -19,16 +20,10 @@ async function getProviderUserId(requestId) {
   return r?.user_id ? Number(r.user_id) : null;
 }
 
-// Returns true if the given user (users.id) is the client of the request.
-// Resilient to legacy data where service_requests.client_id may equal either
-// clients.user_id (schema-correct) or clients.id (legacy).
+// True if the given user (users.id) is the client of the request.
 async function isRequestClient(sr, userId) {
   if (!sr || userId == null) return false;
-  if (Number(sr.client_id) === Number(userId)) return true;
-  // Legacy: sr.client_id may reference clients.id; resolve to user_id.
-  const rows = await executeSQL('SELECT user_id FROM clients WHERE id = ?', [sr.client_id]);
-  const r = Array.isArray(rows) ? rows[0] : rows;
-  return r?.user_id != null && Number(r.user_id) === Number(userId);
+  return (await resolveClientUserId(sr)) === Number(userId);
 }
 
 // Resolves audience for a chat message based on its scope.
@@ -49,14 +44,9 @@ async function getAudienceUserIds(row) {
   if (row.offer_id != null) {
     const providerUserId = await getProviderUserId(row.request_id);
     if (providerUserId) ids.push(providerUserId);
-  } else if (req.client_id != null) {
-    // sr.client_id is normally clients.user_id (== users.id), but legacy data
-    // may store clients.id. Resolve to a real user_id either way.
-    const direct = Number(req.client_id);
-    const rows = await executeSQL('SELECT user_id FROM clients WHERE id = ?', [req.client_id]);
-    const legacyUid = (Array.isArray(rows) ? rows[0] : rows)?.user_id;
-    if (legacyUid) ids.push(Number(legacyUid));
-    else ids.push(direct);
+  } else {
+    const clientUserId = await resolveClientUserId(req);
+    if (clientUserId) ids.push(clientUserId);
   }
 
   return [...new Set(ids)];

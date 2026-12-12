@@ -82,6 +82,9 @@ const ENRICH_ROUTES = [
 // GET /service-requests/:id
 // ===========================================================================
 
+const { ownedRequestSql } = require('../utils/requestClient');
+const flat = (sql) => String(sql).replace(/\s+/g, ' ');
+
 test('service-requests GET /:id : un tiers (client non concerné) → 403', async (t) => {
   routeSql(
     ...requestClientRoutes({ requestClientId: 50 }),
@@ -168,7 +171,7 @@ test('service-requests (legacy) GET /:id : client_id pointe sur clients.id → l
 test('service-requests GET liste : un client ne voit que ses demandes, ?client_id=<autre> ignoré', async (t) => {
   let findAllCalled = false;
   routeSql(
-    ['FROM service_requests WHERE client_id = ?', () => [{ id: 4, client_id: 50 }]],
+    ['FROM service_requests WHERE COALESCE', () => [{ id: 4, client_id: 50 }]],
     ...ENRICH_ROUTES,
   );
   withStubs(t, [ServiceRequest, { findAll: async () => { findAllCalled = true; return [{ id: 999, client_id: 777 }]; } }]);
@@ -179,10 +182,9 @@ test('service-requests GET liste : un client ne voit que ses demandes, ?client_i
 
   assert.equal(res.statusCode, 200);
   assert.equal(findAllCalled, false, 'le chemin client n’utilise pas le CRUD générique filtrable');
-  const scoped = sqlCalls.find((c) => c.sql.includes('FROM service_requests WHERE client_id = ?'));
+  const scoped = sqlCalls.find((c) => flat(c.sql).includes(flat(ownedRequestSql('service_requests'))));
   assert.ok(scoped, 'la liste client est une requête scellée sur l’appelant');
-  assert.deepEqual(scoped.params.map(String), ['50', '50'], 'seul l’id de l’appelant est lié, jamais 999');
-  assert.ok(scoped.sql.includes('IN (SELECT id FROM clients WHERE user_id = ?)'), 'match legacy-safe');
+  assert.deepEqual(scoped.params.map(String), ['50'], 'seul l’id de l’appelant est lié, jamais 999');
 });
 
 test('service-requests GET liste : un prestataire est forcé sur son pid, ?provider_id=<autre> ignoré', async (t) => {
