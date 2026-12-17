@@ -2,6 +2,7 @@ const { isTestPayment } = require('../utils/paymentTestMode');
 const { reopenIfMoneyHeld } = require('./requestCompletionService');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { jsPDF } = require('jspdf');
 const Payment = require('../models/Payment');
 const ServiceRequest = require('../models/ServiceRequest');
@@ -22,22 +23,188 @@ function parseOfferItems(items) {
   return [];
 }
 
+function crc32(buf) {
+  let c = ~0;
+  for (let i = 0; i < buf.length; i += 1) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k += 1) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (~c) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const out = Buffer.alloc(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  body.copy(out, 4);
+  out.writeUInt32BE(crc32(body), 8 + data.length);
+  return out;
+}
+
+/** Decode an 8-bit RGB, RGBA or indexed PNG into {w,h,pix(x,y)->[r,g,b,a]}. */
+function decodePng(buf) {
+  if (buf.toString('ascii', 1, 4) !== 'PNG') return null;
+  let pos = 8;
+  let w = 0;
+  let h = 0;
+  let color = 0;
+  let bit = 0;
+  let idat = Buffer.alloc(0);
+  let plte = null;
+  let trns = null;
+  while (pos + 8 <= buf.length) {
+    const length = buf.readUInt32BE(pos);
+    const type = buf.toString('ascii', pos + 4, pos + 8);
+    const chunk = buf.subarray(pos + 8, pos + 8 + length);
+    if (type === 'IHDR') {
+      w = chunk.readUInt32BE(0);
+      h = chunk.readUInt32BE(4);
+      bit = chunk[8];
+      color = chunk[9];
+    } else if (type === 'PLTE') plte = chunk;
+    else if (type === 'tRNS') trns = chunk;
+    else if (type === 'IDAT') idat = Buffer.concat([idat, chunk]);
+    else if (type === 'IEND') break;
+    pos += 12 + length;
+  }
+  if (bit !== 8 || ![2, 3, 6].includes(color)) return null;
+  const bpp = color === 3 ? 1 : (color === 6 ? 4 : 3);
+  const raw = zlib.inflateSync(idat);
+  const stride = w * bpp;
+  const rows = [];
+  let i = 0;
+  let prev = Buffer.alloc(stride);
+  const paeth = (a, b, c) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a);
+    const pb = Math.abs(p - b);
+    const pc = Math.abs(p - c);
+    if (pa <= pb && pa <= pc) return a;
+    return pb <= pc ? b : c;
+  };
+  for (let y = 0; y < h; y += 1) {
+    const filter = raw[i];
+    i += 1;
+    const row = Buffer.from(raw.subarray(i, i + stride));
+    i += stride;
+    for (let x = 0; x < stride; x += 1) {
+      const left = x >= bpp ? row[x - bpp] : 0;
+      const up = prev[x];
+      const ul = x >= bpp ? prev[x - bpp] : 0;
+      if (filter === 1) row[x] = (row[x] + left) & 255;
+      else if (filter === 2) row[x] = (row[x] + up) & 255;
+      else if (filter === 3) row[x] = (row[x] + Math.floor((left + up) / 2)) & 255;
+      else if (filter === 4) row[x] = (row[x] + paeth(left, up, ul)) & 255;
+    }
+    prev = row;
+    rows.push(row);
+  }
+  const pix = (x, y) => {
+    const o = x * bpp;
+    const row = rows[y];
+    if (color === 3) {
+      const idx = row[o];
+      const a = trns && idx < trns.length ? trns[idx] : 255;
+      return [plte[idx * 3], plte[idx * 3 + 1], plte[idx * 3 + 2], a];
+    }
+    if (color === 6) return [row[o], row[o + 1], row[o + 2], row[o + 3]];
+    return [row[o], row[o + 1], row[o + 2], 255];
+  };
+  return { w, h, pix };
+}
+
+function encodeRgbaPng(w, h, rgba) {
+  const stride = w * 4;
+  const raw = Buffer.alloc((stride + 1) * h);
+  for (let y = 0; y < h; y += 1) {
+    const start = y * (stride + 1);
+    raw[start] = 0;
+    rgba.copy(raw, start + 1, y * stride, (y + 1) * stride);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', zlib.deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** The official lockup: laurel, then the two centred lines. Trim the empty margin. */
+function cropLockup(buf) {
+  const png = decodePng(buf);
+  if (!png) return buf;
+  let minX = png.w;
+  let minY = png.h;
+  let maxX = 0;
+  let maxY = 0;
+  const step = 2;
+  for (let y = 0; y < png.h; y += step) {
+    for (let x = 0; x < png.w; x += step) {
+      if (png.pix(x, y)[3] > 16) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX <= minX || maxY <= minY) return buf;
+  const pad = 8;
+  const x0 = Math.max(0, minX - pad);
+  const y0 = Math.max(0, minY - pad);
+  const x1 = Math.min(png.w - 1, maxX + pad);
+  const y1 = Math.min(png.h - 1, maxY + pad);
+  const w = x1 - x0 + 1;
+  const h = y1 - y0 + 1;
+  const rgba = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const [r, g, b, a] = png.pix(x0 + x, y0 + y);
+      const o = (y * w + x) * 4;
+      rgba[o] = r;
+      rgba[o + 1] = g;
+      rgba[o + 2] = b;
+      rgba[o + 3] = a;
+    }
+  }
+  return encodeRgbaPng(w, h, rgba);
+}
+
+let lockupDataUrl = null;
+
 function loadBrandLogoDataUrl() {
+  if (lockupDataUrl) return lockupDataUrl;
   const candidates = [
-    path.join(__dirname, '../../public/logo_embelle.png'),
-    path.join(__dirname, '../../../by-excellence/public/logo_embelle.png'),
+    path.join(__dirname, '../../../by-excellence/assets/logo.png'),
+    path.join(__dirname, '../../../by-excellence/public/logo.png'),
   ];
   for (const file of candidates) {
     try {
-      if (fs.existsSync(file)) {
-        const buf = fs.readFileSync(file);
-        return `data:image/png;base64,${buf.toString('base64')}`;
-      }
+      if (!fs.existsSync(file)) continue;
+      const cropped = cropLockup(fs.readFileSync(file));
+      lockupDataUrl = `data:image/png;base64,${cropped.toString('base64')}`;
+      return lockupDataUrl;
     } catch {
       /* try next */
     }
   }
   return null;
+}
+
+/** Who performed the service: the company, not the person's name. */
+function performerLines(request, provider) {
+  const clean = (value) => String(value || '').trim();
+  const company = clean(provider?.company_name);
+  return [
+    company || clean(request.provider_name || provider?.display_name) || '-',
+    provider?.vat_number ? `TVA : ${clean(provider.vat_number)}` : '',
+    provider?.siret ? `BCE : ${clean(provider.siret)}` : '',
+  ].filter(Boolean);
 }
 
 /** The "billed to" block: company first when there is one. */
@@ -118,15 +285,13 @@ function rule(doc, y, color = LINE, width = 0.2, from = PAGE.margin) {
 
 function drawHeader(doc, payment, request, invoiceNumber) {
   const logo = loadBrandLogoDataUrl();
-  if (logo) {
-    // The file is a 2000x2000 square; the laurel fills only the band from 42 % to 58 %.
-    const size = 46;
-    doc.addImage(logo, 'PNG', PAGE.margin - 0.7, 14 - size * 0.42, size, size);
-  }
-  write(doc, 'BY EXCELLENCE', PAGE.margin, 28, { size: 15, bold: true, color: NAVY });
-  write(doc, 'AFRICAN SERVICES', PAGE.margin, 33, { size: 8, color: NAVY });
+  // Official lockup: laurel, then the two lines centred underneath, in the logo's own type.
+  const logoW = 62;
+  const logoH = logoW * (602 / 1722);
+  if (logo) doc.addImage(logo, 'PNG', PAGE.margin, 10, logoW, logoH);
   const lines = [SELLER.name, ...SELLER.address, `TVA ${SELLER.vat}`, `${SELLER.email} · ${SELLER.site}`];
-  lines.forEach((line, i) => write(doc, line, PAGE.margin, 40 + i * 4.3, { size: 8.5, color: GREY }));
+  const addressTop = 10 + logoH + 4;
+  lines.forEach((line, i) => write(doc, line, PAGE.margin, addressTop + i * 4.3, { size: 8.5, color: GREY }));
 
   write(doc, 'FACTURE', RIGHT, 22, { size: 24, bold: true, color: NAVY, align: 'right' });
   const meta = [
@@ -193,11 +358,7 @@ async function buildInvoiceDataUrl(payment, request, offer, extras = {}) {
   let y = drawHeader(doc, payment, request, invoiceNumber);
 
   const billed = billingLines(request, client, clientUser);
-  const providerLines = [
-    request.provider_name || provider?.display_name || '-',
-    provider?.vat_number ? `TVA : ${String(provider.vat_number).trim()}` : '',
-    provider?.siret ? `BCE : ${String(provider.siret).trim()}` : '',
-  ].filter(Boolean);
+  const providerLines = performerLines(request, provider);
   const left = drawParty(doc, 'FACTURÉ À', billed.length ? billed : ['-'], PAGE.margin, y);
   const right = drawParty(doc, 'PRESTATION RÉALISÉE PAR', providerLines, 118, y);
   y = Math.max(left, right) + 8;
@@ -229,9 +390,20 @@ async function buildInvoiceDataUrl(payment, request, offer, extras = {}) {
 
   // The totals stay together on one page.
   y = room(doc, y, 62);
-  const total = (label, value, { bold = false, color = INK } = {}) => {
-    write(doc, label, 122, y, { bold, color: bold ? color : GREY });
-    write(doc, money(value), RIGHT - 3, y, { bold, color, align: 'right' });
+  // Labels share a left edge. A long one slides left so it never runs into the amount.
+  const amountRight = RIGHT - 3;
+  const labelXFor = (label, amount, size, amountSize, bold) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(size);
+    const labelW = doc.getTextWidth(label);
+    doc.setFontSize(amountSize);
+    const amountLeft = amountRight - doc.getTextWidth(amount);
+    return 122 + labelW + 6 > amountLeft ? Math.max(PAGE.margin, amountLeft - 6 - labelW) : 122;
+  };
+  const total = (label, value, { bold = false, color = INK, size = 9.5 } = {}) => {
+    const amount = money(value);
+    write(doc, label, labelXFor(label, amount, size, size, bold), y, { size, bold, color: bold ? color : GREY });
+    write(doc, amount, amountRight, y, { size, bold, color, align: 'right' });
     y += 6;
   };
   y += 2;
@@ -242,10 +414,13 @@ async function buildInvoiceDataUrl(payment, request, offer, extras = {}) {
     total('Total HT', ht);
     total(`TVA ${VAT_RATE_PERCENT} %`, paid - ht);
   }
-  rule(doc, y - 2, NAVY, 0.7, 118);
+  const totalLabel = isCompany ? 'Total TTC payé' : 'Total payé (TVA comprise)';
+  const totalAmount = money(paid);
+  const labelX = labelXFor(totalLabel, totalAmount, 11, 13, true);
+  rule(doc, y - 2, NAVY, 0.7, Math.min(118, labelX));
   y += 5;
-  write(doc, isCompany ? 'Total TTC payé' : 'Total payé (TVA comprise)', 122, y, { size: 11, bold: true, color: NAVY });
-  write(doc, money(paid), RIGHT - 3, y, { size: 13, bold: true, color: NAVY, align: 'right' });
+  write(doc, totalLabel, labelX, y, { size: 11, bold: true, color: NAVY });
+  write(doc, totalAmount, amountRight, y, { size: 13, bold: true, color: NAVY, align: 'right' });
   y += 14;
   doc.setDrawColor(20, 130, 60);
   doc.setLineWidth(0.6);

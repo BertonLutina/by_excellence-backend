@@ -36,6 +36,17 @@ test("eligibility: cannot review someone else's booking", () => {
   assert.equal(v.reason, REVIEW_REJECTION.NOT_YOUR_REQUEST);
 });
 
+test('eligibility: a booking without a provider can use the one from the accepted offer', () => {
+  const v = assessReviewEligibility({
+    request: { ...completedPaidRequest, provider_id: null },
+    payments: [paidPayment],
+    clientId: 10,
+    providerId: 20,
+    rating: 5,
+  });
+  assert.deepEqual(v, { ok: true, providerId: 20 });
+});
+
 test('eligibility: asserted provider must match the booking', () => {
   const v = assessReviewEligibility({ request: completedPaidRequest, payments: [paidPayment], clientId: 10, providerId: 77, rating: 5 });
   assert.equal(v.reason, REVIEW_REJECTION.WRONG_PROVIDER);

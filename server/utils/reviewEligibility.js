@@ -26,6 +26,7 @@ const REVIEW_REJECTION = Object.freeze({
   SERVICE_NOT_DONE: 'service_not_done',
   NOT_PAID: 'not_paid',
   ALREADY_REVIEWED: 'already_reviewed',
+  NO_PROVIDER: 'no_provider',
 });
 
 function isValidRating(rating) {
@@ -56,7 +57,11 @@ function assessReviewEligibility(ctx = {}) {
   if (Number(request.client_id) !== Number(clientId)) {
     return { ok: false, reason: REVIEW_REJECTION.NOT_YOUR_REQUEST };
   }
-  if (providerId != null && Number(request.provider_id) !== Number(providerId)) {
+  if (
+    providerId != null
+    && request.provider_id != null
+    && Number(request.provider_id) !== Number(providerId)
+  ) {
     return { ok: false, reason: REVIEW_REJECTION.WRONG_PROVIDER };
   }
   if (request.status !== 'completed') {
@@ -73,7 +78,10 @@ function assessReviewEligibility(ctx = {}) {
   );
   if (alreadyReviewed) return { ok: false, reason: REVIEW_REJECTION.ALREADY_REVIEWED };
 
-  return { ok: true, providerId: request.provider_id };
+  const resolvedProviderId = request.provider_id ?? providerId;
+  if (resolvedProviderId == null) return { ok: false, reason: REVIEW_REJECTION.NO_PROVIDER };
+
+  return { ok: true, providerId: resolvedProviderId };
 }
 
 module.exports = { assessReviewEligibility, isValidRating, isPaid, REVIEW_REJECTION };

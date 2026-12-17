@@ -33,7 +33,7 @@ const company = { id: 4, user_id: 30, company_name: 'Studio Exemple SRL', vat_nu
 test('la facture porte le logo, l’identité et l’adresse de By Excellence', async () => {
   const { raw, text } = read(await buildInvoiceDataUrl(payment, request, offer, { client: company }));
   assert.match(raw, /\/Subtype \/Image/);
-  for (const wanted of ['BY EXCELLENCE', 'AFRICAN SERVICES', 'Nieuwstraat 19', '9552 Borsbeke', 'BE 1029.915.811', 'FACTURE', 'FAC-8', 'Site web', 'Commission plateforme', '1 150,00']) {
+  for (const wanted of ['Nieuwstraat 19', '9552 Borsbeke', 'BE 1029.915.811', 'FACTURE', 'FAC-8', 'Site web', 'Commission plateforme', '1 150,00']) {
     assert.ok(text.includes(wanted), `manque : ${wanted}`);
   }
 });
@@ -43,6 +43,20 @@ test('une société voit le montant hors TVA, la TVA à 21 % et le total', async
   for (const wanted of ['Studio Exemple SRL', 'BE0123456789', 'Total HT', '285,12', 'TVA 21 %', '59,88', 'Total TTC payé', '345,00']) {
     assert.ok(text.includes(wanted), `manque : ${wanted}`);
   }
+});
+
+test('la prestation est au nom de la société, pas de la personne', async () => {
+  const named = { ...request, provider_name: 'Berton Lutina Mulamba' };
+  const provider = {
+    company_name: 'Atelier Lumiere SRL',
+    display_name: 'Berton Lutina Mulamba',
+    vat_number: 'BE0771751103',
+    siret: '0771751103',
+  };
+  const { text } = read(await buildInvoiceDataUrl(payment, named, offer, { provider }));
+  assert.ok(text.includes('Atelier Lumiere SRL'));
+  assert.ok(!text.includes('Berton Lutina Mulamba'));
+  assert.ok(text.includes('TVA : BE0771751103') && text.includes('BCE : 0771751103'));
 });
 
 test('un particulier ne voit que le total, TVA comprise', async () => {
