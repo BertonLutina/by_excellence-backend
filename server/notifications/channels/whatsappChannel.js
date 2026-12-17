@@ -26,11 +26,23 @@ class WhatsAppChannel extends Channel {
     const c = notificationsConfig().whatsapp;
     try {
       if (c.provider === 'meta') {
-        // TODO(wire): POST https://graph.facebook.com/v20.0/${c.meta.phoneId}/messages
-        //   headers: { Authorization: `Bearer ${c.meta.token}` }
-        //   body: { messaging_product:'whatsapp', to, type:'text', text:{ body: text } }
-        //   (production sends should use approved TEMPLATES via type:'template')
-        throw new Error('meta.whatsapp send: TODO(wire)');
+        const response = await fetch(`https://graph.facebook.com/v21.0/${c.meta.phoneId}/messages`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${c.meta.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            to: String(to).replace(/^\+/, ''),
+            type: 'text',
+            text: { body: text },
+          }),
+        });
+        if (!response.ok) {
+          return result(CHANNEL_RESULT.FAILED, { error: `meta.whatsapp ${response.status}` });
+        }
+        return result(CHANNEL_RESULT.SENT, { provider: 'meta' });
       }
       if (c.provider === 'twilio') {
         // TODO(wire): Twilio Messages API with From `whatsapp:${c.twilio.from}`,

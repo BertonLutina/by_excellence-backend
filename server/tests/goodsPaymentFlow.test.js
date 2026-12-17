@@ -156,6 +156,7 @@ test('accepting a goods offer creates one pending goods_full payment and no depo
     },
     '../utils/offerActionToken': {
       makeOfferActionToken: () => 'valid-token',
+      tokensMatch: (a, b) => a === b,
     },
     '../../constants/constant': {
       FRONTEND_ORIGIN: 'https://frontend.example',
@@ -211,6 +212,7 @@ test('accepting a service offer still creates a pending deposit payment', async 
     },
     '../utils/offerActionToken': {
       makeOfferActionToken: () => 'valid-token',
+      tokensMatch: (a, b) => a === b,
     },
     '../../constants/constant': {
       FRONTEND_ORIGIN: 'https://frontend.example',
@@ -270,6 +272,7 @@ test('retrying an already accepted goods offer repairs a missing goods_full paym
     },
     '../utils/offerActionToken': {
       makeOfferActionToken: () => 'valid-token',
+      tokensMatch: (a, b) => a === b,
     },
     '../../constants/constant': {
       FRONTEND_ORIGIN: 'https://frontend.example',

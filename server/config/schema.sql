@@ -683,6 +683,40 @@ CREATE TABLE provider_team_settings (
   CONSTRAINT `fk_team_settings_provider` FOREIGN KEY (`provider_id`) REFERENCES `providers`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Chat d'information du site. Le jeton visiteur est le secret d'accès.
+-- whatsapp_wa_id et external_id servent quand le webhook Meta est branché.
+CREATE TABLE support_threads (
+  `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `visitor_token` CHAR(64) NOT NULL,
+  `client_user_id` BIGINT UNSIGNED NULL,
+  `visitor_name` VARCHAR(80) NULL,
+  `visitor_phone` VARCHAR(20) NULL,
+  `whatsapp_wa_id` VARCHAR(32) NULL,
+  `source_page` VARCHAR(40) NOT NULL DEFAULT 'home',
+  `status` ENUM('open','closed') NOT NULL DEFAULT 'open',
+  `channel` ENUM('web','whatsapp') NOT NULL DEFAULT 'web',
+  `last_message_at` DATETIME NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY `uq_support_visitor_token` (`visitor_token`),
+  INDEX `idx_support_last_message` (`last_message_at`),
+  INDEX `idx_support_phone` (`visitor_phone`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE support_messages (
+  `id` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  `thread_id` BIGINT UNSIGNED NOT NULL,
+  `sender_role` ENUM('visitor','admin','system') NOT NULL,
+  `sender_user_id` BIGINT UNSIGNED NULL,
+  `body` TEXT NOT NULL,
+  `channel` ENUM('web','whatsapp') NOT NULL DEFAULT 'web',
+  `external_id` VARCHAR(128) NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_support_message_thread` (`thread_id`, `id`),
+  UNIQUE KEY `uq_support_message_external` (`external_id`),
+  CONSTRAINT `fk_support_message_thread` FOREIGN KEY (`thread_id`) REFERENCES `support_threads`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- =====================================================
 -- END OF FULL BY_EXCELLENCE SCHEMA
 -- =====================================================

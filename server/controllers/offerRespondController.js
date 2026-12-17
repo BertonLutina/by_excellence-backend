@@ -1,7 +1,7 @@
 const Offer = require('../models/Offer');
 const ServiceRequest = require('../models/ServiceRequest');
 const Payment = require('../models/Payment');
-const { makeOfferActionToken } = require('../utils/offerActionToken');
+const { makeOfferActionToken, tokensMatch } = require('../utils/offerActionToken');
 const { FRONTEND_ORIGIN } = require('../../constants/constant');
 const { notifyRequestStatusChange, notifyOfferStatusChange } = require('../services/notificationService');
 
@@ -62,7 +62,7 @@ exports.get = async (req, res) => {
     if (!request) return res.status(404).send('Request not found');
 
     const expected = makeOfferActionToken(offerId, request.client_email);
-    if (token !== expected) return res.status(403).send('Invalid token');
+    if (!tokensMatch(token, expected)) return res.status(403).send('Invalid token');
 
     const appBase = FRONTEND_ORIGIN.replace(/\/$/, '');
     const detailUrl = `${appBase}/ClientRequestDetail?id=${offer.request_id}`;

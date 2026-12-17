@@ -1,3 +1,4 @@
+process.env.JWT_SECRET = 'test-secret-for-offer-links-0123456789abcdef';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -134,4 +135,33 @@ test('the e-mail link still accepts a received offer', async () => {
   setup();
   assert.equal((await emailLink('accept')).statusCode, 200);
   assert.deepEqual(written[0], ['offer', { status: 'accepted' }]);
+});
+
+test('the e-mail link rejects the guessable legacy token', async () => {
+  // Ancien jeton : base64(offerId + email) tronqué à 16 caractères, calculable sans secret.
+  const forged = Buffer.from('45client@example.test', 'utf8').toString('base64').substring(0, 16);
+  setup();
+  const res = response();
+  await respond.get({ query: { offer_id: '45', action: 'accept', token: forged } }, res);
+  assert.equal(res.statusCode, 403);
+  assert.deepEqual(written, []);
+});
+
+test('the e-mail link token is bound to the offer and to the client e-mail', () => {
+  const token = makeOfferActionToken('45', 'client@example.test');
+  assert.notEqual(token, makeOfferActionToken('46', 'client@example.test'));
+  assert.notEqual(token, makeOfferActionToken('45', 'other@example.test'));
+  assert.ok(token.length >= 43, 'HMAC-SHA256 in base64url');
+});
+
+test('the e-mail link token cannot be built without a server secret', () => {
+  const saved = process.env.JWT_SECRET;
+  delete require.cache[require.resolve('../utils/offerActionToken')];
+  delete require.cache[require.resolve('../../constants/constant')];
+  process.env.JWT_SECRET = '';
+  const fresh = require('../utils/offerActionToken');
+  assert.throws(() => fresh.makeOfferActionToken('45', 'client@example.test'));
+  process.env.JWT_SECRET = saved;
+  delete require.cache[require.resolve('../utils/offerActionToken')];
+  delete require.cache[require.resolve('../../constants/constant')];
 });

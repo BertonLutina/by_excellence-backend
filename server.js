@@ -63,6 +63,12 @@ app.use(cors({ origin: corsOrigin, credentials: true }));
 const stripeWebhookRoutes = require('./server/routes/stripeWebhook');
 app.use('/api/stripe', stripeWebhookRoutes);
 
+const whatsappRoutes = require('./server/routes/whatsapp');
+app.use('/api/whatsapp', express.json({
+  limit: '1mb',
+  verify: (req, _res, buf) => { req.rawBody = buf; },
+}), whatsappRoutes);
+
 // Stripe CLI: `stripe listen --forward-to http://localhost:8080/webhook`
 // (same handler as POST /api/stripe/webhook; use the whsec_ printed by `stripe listen` in STRIPE_WEBHOOK_SECRET)
 const stripeWebhookController = require('./server/controllers/stripeWebhookController');
@@ -123,6 +129,7 @@ mountSafe('/api/platform-reviews', './server/routes/platformReviews');
 mountSafe('/api/notifications', './server/routes/notifications');
 mountSafe('/api/realtime', './server/routes/realtime');
 mountSafe('/api/public', './server/routes/public');
+mountSafe('/api/support', './server/routes/support');
 trace('routes mounted');
 
 const publicDir = path.join(__dirname, 'public');

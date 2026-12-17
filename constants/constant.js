@@ -159,4 +159,14 @@ module.exports = {
   STRIPE_ELEMENTS_RETURN_PATH: (process.env.STRIPE_ELEMENTS_RETURN_PATH || '/#/stripecheckoutcomplete').trim(),
   /** Requires Stripe Tax setup on the account */
   STRIPE_CHECKOUT_ELEMENTS_AUTOMATIC_TAX: bool(process.env.STRIPE_CHECKOUT_ELEMENTS_AUTOMATIC_TAX, false),
+
+  /** Public WhatsApp number (E.164 or digits). Empty until the business line is chosen. */
+  WHATSAPP_BUSINESS_NUMBER: (process.env.WHATSAPP_BUSINESS_NUMBER || '').trim(),
+  /** meta | twilio — same switch as the notification channel. Empty until chosen. */
+  WHATSAPP_PROVIDER: (process.env.WHATSAPP_PROVIDER || '').trim().toLowerCase(),
+  META_WABA_TOKEN: (process.env.META_WABA_TOKEN || '').trim(),
+  META_WABA_PHONE_ID: (process.env.META_WABA_PHONE_ID || '').trim(),
+  META_WEBHOOK_VERIFY_TOKEN: (process.env.META_WEBHOOK_VERIFY_TOKEN || '').trim(),
+  META_APP_SECRET: (process.env.META_APP_SECRET || '').trim(),
+  NOTIFY_DEFAULT_DIAL_CODE: (process.env.NOTIFY_DEFAULT_DIAL_CODE || '').replace(/[^\d]/g, ''),
 };
