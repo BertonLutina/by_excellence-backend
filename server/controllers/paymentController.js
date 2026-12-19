@@ -12,6 +12,19 @@ const { cancelledRequestError } = require('../services/stripePaymentGuards');
 
 const base = createEntityController(Payment, 'Payment');
 
+/** Un seul acompte et un seul solde par offre. */
+const SINGLE_PAYMENT_TYPES = ['deposit', 'final'];
+
+/**
+ * Renvoie le paiement déjà ouvert (payé, sinon en attente) du même type pour cette offre.
+ * Un paiement échoué ou remboursé ne compte pas : on peut alors en recréer un.
+ */
+async function findLivePayment({ request_id, offer_id, type } = {}) {
+  if (!SINGLE_PAYMENT_TYPES.includes(type) || offer_id == null || request_id == null) return null;
+  const rows = await Payment.findAll({ filters: { request_id, offer_id, type }, limit: 20 });
+  return rows.find((p) => p.status === 'paid') || rows.find((p) => p.status === 'pending') || null;
+}
+
 /** Filters a non-admin may pass to the list endpoint. */
 const LIST_FILTERS = ['request_id', 'offer_id', 'type', 'status'];
 
@@ -104,6 +117,10 @@ const create = async (req, res) => {
           req.body.installment_total
         );
       }
+      // Approbation d'offre, acceptation et réparation côté client créent chacune l'acompte :
+      // on renvoie celui qui existe au lieu d'en ajouter un second.
+      const live = await findLivePayment(req.body);
+      if (live) return res.status(200).json(live);
       return base.create(req, res);
     }
 
@@ -160,6 +177,10 @@ const create = async (req, res) => {
         return res.status(200).json(existing[0]);
       }
     }
+
+    // Un deuxième clic ou une page restée ouverte ne doit pas créer un second paiement.
+    const live = await findLivePayment(body);
+    if (live) return res.status(200).json(live);
 
     const row = await Payment.create(body);
     res.status(201).json(row);
