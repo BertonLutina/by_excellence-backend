@@ -16,6 +16,19 @@ function isSafeSqlIdentifier(s) {
   return typeof s === 'string' && s.length > 0 && s.length <= MAX_IDENT_LEN && IDENT_RE.test(s);
 }
 
+/** LIMIT is interpolated as an integer; clamp so a query string cannot dump the table. */
+function clampLimit(value, fallback = 100, max = 500) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(Math.floor(n), max);
+}
+
+function clampOffset(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.floor(n);
+}
+
 /**
  * @param {Record<string, unknown>} filters
  * @param {string[]} allowedColumns - model column names
@@ -74,5 +87,7 @@ module.exports = {
   isSafeSqlIdentifier,
   sanitizeFilters,
   resolveSortColumn,
+  clampLimit,
+  clampOffset,
   SORT_COLUMN_ALIASES,
 };
