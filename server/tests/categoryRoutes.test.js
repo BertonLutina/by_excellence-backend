@@ -4,6 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 
+const db = require('../db/db');
+db.executeSQL = async (sql) => {
+  if (String(sql).includes('SELECT status FROM')) return [{ status: 'active' }];
+  return [];
+};
+
 const categoryController = require('../controllers/serviceCategoryController');
 const ServiceCategory = require('../models/ServiceCategory');
 

@@ -463,3 +463,33 @@ test('updateStatus allows active when VAT and BCE are set', async () => {
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.status, 'active');
 });
+
+test('public provider profile hides phone and insurance certificate', async () => {
+  const originalFindById = Provider.findById;
+  Provider.findById = async () => ({
+    id: 3,
+    user_id: 9,
+    display_name: 'Awa',
+    phone: '0470000000',
+    insurance_certificate: '/uploads/assurance.pdf',
+  });
+
+  const publicRes = createMockRes();
+  await controller.getOne({ params: { id: 3 }, user: null }, publicRes);
+
+  const ownerRes = createMockRes();
+  await controller.getOne({ params: { id: 3 }, user: { id: 9, role: 'provider' } }, ownerRes);
+
+  const adminRes = createMockRes();
+  await controller.getOne({ params: { id: 3 }, user: { id: 1, role: 'admin' } }, adminRes);
+
+  Provider.findById = originalFindById;
+
+  assert.equal(publicRes.statusCode, 200);
+  assert.equal(publicRes.body.display_name, 'Awa');
+  assert.equal(publicRes.body.phone, undefined);
+  assert.equal(publicRes.body.insurance_certificate, undefined);
+  assert.equal(ownerRes.body.phone, '0470000000');
+  assert.equal(ownerRes.body.insurance_certificate, '/uploads/assurance.pdf');
+  assert.equal(adminRes.body.phone, '0470000000');
+});

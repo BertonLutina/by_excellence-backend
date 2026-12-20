@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 const { executeSQL } = require('../db/db');
 const { v4: uuidv4 } = require('uuid');
-const { sanitizeFilters, resolveSortColumn } = require('../utils/sqlQueryGuards');
+const { sanitizeFilters, resolveSortColumn, clampLimit, clampOffset } = require('../utils/sqlQueryGuards');
 
 class BaseModel {
   constructor(body, table, columns, options = {}) {
@@ -69,8 +69,8 @@ class BaseModel {
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const { sortCol, sortDir } = resolveSortColumn(sort, order, this.columns);
-    const safeLimit = Number(limit) || 100;
-    const safeOffset = Number(offset) || 0;
+    const safeLimit = clampLimit(limit);
+    const safeOffset = clampOffset(offset);
     const sql = `SELECT * FROM \`${this.table}\` ${where} ORDER BY \`${sortCol}\` ${sortDir} LIMIT ${safeLimit} OFFSET ${safeOffset}`;
     const result = await executeSQL(sql, values);
     return Array.isArray(result) ? result : [];

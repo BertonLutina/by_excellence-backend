@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 const { executeSQL } = require('../db/db');
-const { sanitizeFilters, resolveSortColumn } = require('../utils/sqlQueryGuards');
+const { sanitizeFilters, resolveSortColumn, clampLimit, clampOffset } = require('../utils/sqlQueryGuards');
 
 const TABLE = 'favorites';
 const FAVORITE_COLUMNS = ['client_id', 'provider_id', 'created_at'];
@@ -34,8 +34,8 @@ class Favorite {
     const { sortCol, sortDir } = resolveSortColumn(sort, order, FAVORITE_COLUMNS);
     // Use literal LIMIT/OFFSET integers — prepared LIMIT ? OFFSET ? can trigger
     // ER_WRONG_ARGUMENTS / "Incorrect arguments to mysqld_stmt_execute" on some MySQL/Percona builds.
-    const safeLimit = Math.max(0, Math.floor(Number(limit) || 100));
-    const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
+    const safeLimit = clampLimit(limit);
+    const safeOffset = clampOffset(offset);
     const sql = `SELECT * FROM \`${TABLE}\` ${where} ORDER BY \`${sortCol}\` ${sortDir} LIMIT ${safeLimit} OFFSET ${safeOffset}`;
     const result = await executeSQL(sql, values);
     return Array.isArray(result) ? result : [];

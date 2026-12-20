@@ -8,6 +8,7 @@ const {
   CORS_ORIGINS,
   ALLOW_LOCAL_DEV_CORS,
   PORT,
+  APP_URL,
 } = require('./constants/constant');
 const { createCorsOriginChecker } = require('./server/utils/corsPolicy');
 
@@ -43,6 +44,21 @@ trace('server.js loaded');
 const app = express();
 app.set('trust proxy', 1);
 const isProd = IS_PROD;
+
+if (isProd) {
+  app.use((req, res, next) => {
+    if (req.path === '/api/health') return next();
+    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    if (req.secure || proto === 'https') return next();
+    let host = 'byexcellence-as.com';
+    try {
+      host = new URL(APP_URL).host || host;
+    } catch {
+      /* keep default host */
+    }
+    return res.redirect(301, `https://${host}${req.originalUrl}`);
+  });
+}
 const quietLogs = QUIET_LOGS;
 const corsOrigin = createCorsOriginChecker({
   frontendOrigin: FRONTEND_ORIGIN,
@@ -97,6 +113,7 @@ const mountSafe = (mountPath, routeFile) => {
   }
 };
 
+app.use('/api', require('./server/middleware/mobileAdminGuard'));
 mountSafe('/api/auth', './server/routes/auth');
 mountSafe('/api/users', './server/routes/users');
 mountSafe('/api/clients', './server/routes/clients');
@@ -113,12 +130,13 @@ mountSafe('/api/payments', './server/routes/payments');
 mountSafe('/api/escrow', './server/routes/escrow');
 mountSafe('/api/reviews', './server/routes/reviews');
 mountSafe('/api/messages', './server/routes/messages');
-app.use('/api', require('./server/middleware/mobileAdminGuard'));
 mountSafe('/api/service-items', './server/routes/serviceItems');
 mountSafe('/api/provider-availabilities', './server/routes/providerAvailabilities');
 mountSafe('/api/personal-planning', './server/routes/personalPlanning');
 mountSafe('/api/bookings', './server/routes/bookings');
 mountSafe('/api/favorites', './server/routes/favorites');
+mountSafe('/api/posts', './server/routes/posts');
+mountSafe('/api/event-reviews', './server/routes/eventReviews');
 mountSafe('/api/functions', './server/routes/functions');
 mountSafe('/api/upload', './server/routes/upload');
 mountSafe('/api/demandes', './server/routes/demandes');
@@ -135,8 +153,6 @@ trace('routes mounted');
 
 const publicDir = path.join(__dirname, 'public');
 const uploadsDir = path.join(publicDir, 'uploads');
-mountSafe('/api/posts', './server/routes/posts');
-mountSafe('/api/event-reviews', './server/routes/eventReviews');
 app.use('/public', require('express').static(publicDir));
 app.use('/uploads', require('express').static(uploadsDir));
 trace(`public static: ${publicDir} (URLs /public/...); uploads alias: ${uploadsDir}`);

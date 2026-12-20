@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 const BaseModel = require('./BaseModel');
 const { executeSQL } = require('../db/db');
-const { sanitizeFilters, resolveSortColumn } = require('../utils/sqlQueryGuards');
+const { sanitizeFilters, resolveSortColumn, clampLimit, clampOffset } = require('../utils/sqlQueryGuards');
 const { PAYMENT_PRODUCTION } = require('../../constants/paymentMode');
 
 const TABLE = 'payments';
@@ -67,8 +67,8 @@ class Payment extends BaseModel {
       values.push(val);
     }
     const { sortCol, sortDir } = resolveSortColumn(sort, order, COLUMNS);
-    const safeLimit = Number(limit) || 100;
-    const safeOffset = Number(offset) || 0;
+    const safeLimit = clampLimit(limit);
+    const safeOffset = clampOffset(offset);
     const sql = `SELECT p.* FROM \`${TABLE}\` p
       INNER JOIN service_requests r ON p.request_id = r.id
       WHERE ${conditions.join(' AND ')}

@@ -13,6 +13,7 @@ const { getEffectiveCommissionPercent } = require('../utils/commission');
 const { providerCanCreateOffer } = require('../services/serviceRequestCollaborationService');
 const { attachSplitToOfferBody } = require('../services/providerPartnershipService');
 const { isAdmin, providerIdForUser, isOfferProvider, isOfferClient, pickFields } = require('../utils/entityAccess');
+const { clampLimit, clampOffset } = require('../utils/sqlQueryGuards');
 
 const base = createEntityController(Offer, 'Offer');
 
@@ -149,8 +150,8 @@ module.exports = {
       }
 
       const where = `WHERE ${conditions.join(' AND ')}`;
-      const safeLimit = Number(req.query.limit) || 100;
-      const safeOffset = Number(req.query.offset) || 0;
+      const safeLimit = clampLimit(req.query.limit);
+      const safeOffset = clampOffset(req.query.offset);
       const sql = `SELECT o.* FROM \`offers\` o
         JOIN \`service_requests\` r ON o.request_id = r.id
         ${where} ORDER BY o.\`created_at\` DESC LIMIT ${safeLimit} OFFSET ${safeOffset}`;

@@ -8,6 +8,7 @@ const { resolveClientUserId } = require('../utils/requestClient');
 const { sendMail } = require('../utils/mailer');
 const User = require('../models/User');
 const { notifyNewMessage, detailUrlForRole } = require('../services/notificationService');
+const { clampLimit, clampOffset } = require('../utils/sqlQueryGuards');
 
 const base = createEntityController(Message, 'Message');
 
@@ -148,8 +149,8 @@ module.exports = {
       }
 
       const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-      const safeLimit = Number(limit) || 200;
-      const safeOffset = Number(offset) || 0;
+      const safeLimit = clampLimit(limit, 200);
+      const safeOffset = clampOffset(offset);
       // sort param kept for API parity, but we always sort by created_at ASC for chats.
       void sort;
       const sql = `SELECT * FROM \`messages\` ${where} ORDER BY \`created_at\` ASC LIMIT ${safeLimit} OFFSET ${safeOffset}`;

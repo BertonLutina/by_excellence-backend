@@ -9,6 +9,7 @@ const ServiceRequest = require('../models/ServiceRequest');
 const { executeSQL } = require('../db/db');
 const { isAdmin, providerIdForUser, isRequestClient } = require('../utils/entityAccess');
 const { cancelledRequestError } = require('../services/stripePaymentGuards');
+const { clampLimit, clampOffset } = require('../utils/sqlQueryGuards');
 
 const base = createEntityController(Payment, 'Payment');
 
@@ -64,8 +65,8 @@ const getAll = async (req, res) => {
     }
 
     const where = `WHERE ${conditions.join(' AND ')}`;
-    const safeLimit = Number(req.query.limit) || 100;
-    const safeOffset = Number(req.query.offset) || 0;
+    const safeLimit = clampLimit(req.query.limit);
+    const safeOffset = clampOffset(req.query.offset);
     const sql = `SELECT p.* FROM \`payments\` p
       JOIN \`service_requests\` r ON p.request_id = r.id
       ${where} ORDER BY p.\`created_at\` DESC LIMIT ${safeLimit} OFFSET ${safeOffset}`;

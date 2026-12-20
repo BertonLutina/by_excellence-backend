@@ -4,7 +4,7 @@ const Review = require('../models/Review');
 const Payment = require('../models/Payment');
 const ServiceRequest = require('../models/ServiceRequest');
 const Provider = require('../models/Provider');
-const { isAdmin, providerIdForUser, pickFields } = require('../utils/entityAccess');
+const { isAdmin, providerIdForUser, isRequestClient, pickFields } = require('../utils/entityAccess');
 const { notifyReviewPublished } = require('../services/notificationService');
 const { assessReviewEligibility } = require('../utils/reviewEligibility');
 const { aggregateRating } = require('../utils/ratingAggregate');
@@ -35,9 +35,93 @@ async function recomputeProviderRating(providerId) {
 const AUTHOR_FIELDS = ['rating', 'comment'];
 /** Fields the reviewed provider may edit (public response). */
 const PROVIDER_FIELDS = ['provider_response', 'provider_response_date'];
+/** Public review payload: never leak who booked, nor which request. */
+const PUBLIC_REVIEW_FIELDS = [
+  'id', 'provider_id', 'rating', 'comment',
+  'provider_response', 'provider_response_date', 'created_at', 'updated_date',
+];
+
+function presentReview(row, full) {
+  if (!row || full) return row;
+  const out = {};
+  for (const key of PUBLIC_REVIEW_FIELDS) out[key] = row[key];
+  return out;
+}
+
+async function viewerProviderId(user) {
+  if (user?.role !== 'provider' || user?.id == null) return null;
+  return providerIdForUser(user.id);
+}
+
+async function canSeeReviewLinks(user, row, cachedProviderId) {
+  if (isAdmin(user)) return true;
+  const userId = user?.id != null ? Number(user.id) : null;
+  if (!userId || !row) return false;
+  if (Number(row.client_id) === userId) return true;
+  const pid = cachedProviderId !== undefined ? cachedProviderId : await viewerProviderId(user);
+  return pid != null && Number(row.provider_id) === pid;
+}
+
+async function isAssignedProvider(requestId, userId) {
+  if (requestId == null || userId == null) return false;
+  const pid = await providerIdForUser(userId);
+  if (pid == null) return false;
+  const request = await ServiceRequest.findById(requestId);
+  return request != null && Number(request.provider_id) === pid;
+}
 
 module.exports = {
   ...base,
+
+  getAll: async (req, res) => {
+    try {
+      const { sort, limit, offset, include_total, ...filters } = req.query;
+      void include_total;
+      const user = req.user;
+      const userId = user?.id != null ? Number(user.id) : null;
+
+      if (!isAdmin(user)) {
+        if (filters.client_id != null && Number(filters.client_id) !== userId) {
+          delete filters.client_id;
+        }
+        if (filters.request_id != null && filters.request_id !== '') {
+          const allowed = user?.role === 'provider'
+            ? await isAssignedProvider(filters.request_id, userId)
+            : await isRequestClient(filters.request_id, userId);
+          if (!allowed) return res.json([]);
+        } else if (filters.provider_id == null || filters.provider_id === '') {
+          if (user?.role === 'provider') {
+            const pid = await providerIdForUser(userId);
+            if (pid == null) return res.json([]);
+            filters.provider_id = pid;
+          } else {
+            if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+            filters.client_id = userId;
+          }
+        }
+      }
+
+      const rows = await Review.findAll({ filters, sort, limit, offset });
+      const pid = await viewerProviderId(user);
+      const payload = [];
+      for (const row of Array.isArray(rows) ? rows : []) {
+        payload.push(presentReview(row, await canSeeReviewLinks(user, row, pid)));
+      }
+      return res.json(payload);
+    } catch (err) {
+      return res.status(500).json({ error: err.message });
+    }
+  },
+
+  getOne: async (req, res) => {
+    try {
+      const row = await Review.findById(req.params.id);
+      if (!row) return res.status(404).json({ error: 'Not found' });
+      return res.json(presentReview(row, await canSeeReviewLinks(req.user, row)));
+    } catch (err) {
+      return res.status(500).json({ error: err.message });
+    }
+  },
 
   create: async (req, res) => {
     try {

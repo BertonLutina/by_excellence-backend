@@ -94,8 +94,10 @@ exports.login = async (req, res) => {
     const provider = await Provider.findByUserId(user.id);
     const admin = await Admin.findByUserId(user.id);
 
-    // The administrator deactivated this client account.
-    if (roleString(user) === 'client' && client?.status === 'inactive') {
+    // The administrator deactivated this account (client, provider or admin).
+    const role = roleString(user);
+    const profile = role === 'client' ? client : role === 'provider' ? provider : role === 'admin' ? admin : null;
+    if (profile?.status === 'inactive') {
       return res.status(403).json({ error: 'This account is disabled', code: 'ACCOUNT_DISABLED' });
     }
 

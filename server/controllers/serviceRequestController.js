@@ -47,7 +47,7 @@ const SERVICE_REQUEST_STATUSES = new Set([
   'cancelled',
 ]);
 
-const { resolveSortColumn } = require('../utils/sqlQueryGuards');
+const { resolveSortColumn, clampLimit, clampOffset } = require('../utils/sqlQueryGuards');
 const { normalizeEventDetails } = require('../utils/eventDetails');
 
 const REQUEST_SORT_COLUMNS = [
@@ -183,8 +183,8 @@ const getAll = async (req, res) => {
       } else {
         // client (and any other non-privileged role): own requests only.
         const { sortCol, sortDir } = resolveSortColumn(sort, 'DESC', REQUEST_SORT_COLUMNS);
-        const safeLimit = Number(limit) || 100;
-        const safeOffset = Number(offset) || 0;
+        const safeLimit = clampLimit(limit);
+        const safeOffset = clampOffset(offset);
         rows = await executeSQL(
           `SELECT * FROM service_requests
            WHERE ${ownedRequestSql('service_requests')}
@@ -201,8 +201,8 @@ const getAll = async (req, res) => {
         if (!ids.length) return res.json([]);
         const placeholders = ids.map(() => '?').join(',');
         const { sortCol, sortDir } = resolveSortColumn(sort, 'DESC', REQUEST_SORT_COLUMNS);
-        const safeLimit = Number(limit) || 100;
-        const safeOffset = Number(offset) || 0;
+        const safeLimit = clampLimit(limit);
+        const safeOffset = clampOffset(offset);
         rows = await executeSQL(
           `SELECT * FROM service_requests WHERE id IN (${placeholders})
            ORDER BY \`${sortCol}\` ${sortDir} LIMIT ${safeLimit} OFFSET ${safeOffset}`,

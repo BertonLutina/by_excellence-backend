@@ -2,7 +2,7 @@ const Provider = require('../models/Provider');
 const { notifyProfileReviewed } = require('../services/notificationService');
 const { PortfolioImagesParseError } = require('../utils/portfolioImages');
 const { normalizeImageCrop, normalizeImagePosition } = require('../utils/imageCrop');
-const { serializeProviderRow, serializeProviderRows } = require('../utils/serializeProvider');
+const { serializeProviderRow } = require('../utils/serializeProvider');
 const { searchProviders } = require('../discovery/search');
 const {
   computeProviderTier,
@@ -32,6 +32,22 @@ const STRIPE_CONNECT_FIELDS = [
   'stripe_payouts_enabled',
   'stripe_connect_requested_at',
 ];
+
+/** Phone and insurance papers stay off the public catalogue. */
+const PUBLIC_HIDDEN_FIELDS = ['phone', 'insurance_certificate'];
+
+function canSeePrivateProviderFields(user, row) {
+  if (!user || !row) return false;
+  if (user.role === 'admin') return true;
+  return user.id != null && Number(row.user_id) === Number(user.id);
+}
+
+function presentProvider(row, user) {
+  const out = serializeProviderRow(row);
+  if (!out || canSeePrivateProviderFields(user, row)) return out;
+  for (const field of PUBLIC_HIDDEN_FIELDS) delete out[field];
+  return out;
+}
 
 function normalizeProviderPayload(body = {}, req = null) {
   const data = { ...body };
@@ -162,7 +178,7 @@ module.exports = {
       const safeLimit = Math.min(Math.max(rawLimit, 1), 500);
       const safeOffset = Math.max(0, parseInt(offset, 10) || 0);
       const rows = await Provider.findAll({ filters, sort, limit: safeLimit, offset: safeOffset });
-      const payload = serializeProviderRows(rows);
+      const payload = (Array.isArray(rows) ? rows : []).map((row) => presentProvider(row, req.user));
       const wantTotal = include_total === '1' || include_total === 'true';
       if (wantTotal) {
         const total = await Provider.countAll({ filters });
@@ -178,7 +194,7 @@ module.exports = {
     try {
       const row = await Provider.findById(req.params.id);
       if (!row) return res.status(404).json({ error: 'Not found' });
-      return res.json(serializeProviderRow(row));
+      return res.json(presentProvider(row, req.user));
     } catch (err) {
       return res.status(500).json({ error: err.message });
     }
@@ -215,7 +231,7 @@ module.exports = {
       const ranked = searchProviders(rows, criteria);
       // Serialize each row but keep the ranking fields the search added.
       const items = ranked.map((p) => ({
-        ...serializeProviderRow(p),
+        ...presentProvider(p, req.user),
         _score: p._score,
         ...(p._distanceKm != null ? { _distanceKm: p._distanceKm } : {}),
       }));

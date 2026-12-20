@@ -6,10 +6,14 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-for-open-points-
 // Avant de charger les contrôleurs : ils capturent executeSQL au chargement.
 // L'utilisateur 7 est le client de la demande 13.
 let clientStatus = 'active';
+let providerStatus = 'active';
+let adminStatus = 'active';
 const db = require('../db/db');
 db.executeSQL = async (sql) => {
   const query = String(sql).replace(/\s+/g, ' ');
   if (query.includes('SELECT status FROM clients')) return [{ status: clientStatus }];
+  if (query.includes('SELECT status FROM providers')) return [{ status: providerStatus }];
+  if (query.includes('SELECT status FROM admins')) return [{ status: adminStatus }];
   if (query.includes('FROM service_requests')) return [{ client_id: 7, client_email: 'c@example.test' }];
   return [];
 };
@@ -58,9 +62,9 @@ function response() {
 async function login(status, role = 'client') {
   User.findByEmail = async () => ({ id: 7, email: 'c@example.test', password_hash: await bcrypt.hash('pw-for-test', 4), role });
   ServiceRequest.attachClientIdByEmail = async () => {};
-  Client.findByUserId = async () => ({ id: 3, user_id: 7, status });
-  Provider.findByUserId = async () => null;
-  Admin.findByUserId = async () => null;
+  Client.findByUserId = async () => (role === 'client' ? { id: 3, user_id: 7, status } : null);
+  Provider.findByUserId = async () => (role === 'provider' ? { id: 8, user_id: 7, status } : null);
+  Admin.findByUserId = async () => (role === 'admin' ? { id: 1, user_id: 7, status } : null);
   const res = response();
   await auth.login({ body: { email: 'c@example.test', password: 'pw-for-test' } }, res);
   return res;
@@ -86,6 +90,50 @@ test('la session déjà ouverte d’un client désactivé est coupée', async ()
   clientStatus = 'active';
   await authenticate(req, response(), () => { passed += 1; });
   assert.equal(passed, 1);
+});
+
+test('un prestataire ou un admin désactivé ne peut plus se connecter', async () => {
+  const blockedProvider = await login('inactive', 'provider');
+  assert.equal(blockedProvider.statusCode, 403);
+  assert.equal(blockedProvider.body.code, 'ACCOUNT_DISABLED');
+  assert.equal((await login('pending', 'provider')).statusCode, 200);
+  const blockedAdmin = await login('inactive', 'admin');
+  assert.equal(blockedAdmin.statusCode, 403);
+  assert.equal(blockedAdmin.body.code, 'ACCOUNT_DISABLED');
+  assert.equal((await login('active', 'admin')).statusCode, 200);
+});
+
+test('un jeton expiré est refusé, même s’il a été signé avec le bon secret', async () => {
+  const token = jwt.sign(
+    { id: 7, role: 'client', exp: Math.floor(Date.now() / 1000) - 30 },
+    JWT_SECRET,
+  );
+  const res = response();
+  let passed = 0;
+  await authenticate({ headers: { authorization: `Bearer ${token}` } }, res, () => { passed += 1; });
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.error, 'Invalid or expired token');
+  assert.equal(passed, 0);
+});
+
+test('la session déjà ouverte d’un prestataire ou d’un admin désactivé est coupée', async () => {
+  let passed = 0;
+  providerStatus = 'inactive';
+  const providerReq = { headers: { authorization: `Bearer ${jwt.sign({ id: 7, role: 'provider' }, JWT_SECRET)}` } };
+  const providerRes = response();
+  await authenticate(providerReq, providerRes, () => { passed += 1; });
+  assert.equal(providerRes.statusCode, 401);
+  assert.equal(providerRes.body.code, 'ACCOUNT_DISABLED');
+  providerStatus = 'active';
+
+  adminStatus = 'inactive';
+  const adminReq = { headers: { authorization: `Bearer ${jwt.sign({ id: 7, role: 'admin' }, JWT_SECRET)}` } };
+  const adminRes = response();
+  await authenticate(adminReq, adminRes, () => { passed += 1; });
+  assert.equal(adminRes.statusCode, 401);
+  assert.equal(adminRes.body.code, 'ACCOUNT_DISABLED');
+  assert.equal(passed, 0);
+  adminStatus = 'active';
 });
 
 test('refuser une offre renvoie la demande à l’étude', async () => {

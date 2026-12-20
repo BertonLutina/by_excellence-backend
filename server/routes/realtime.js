@@ -2,12 +2,12 @@ const router = require('express').Router();
 const jwt = require('jsonwebtoken');
 const sseBus = require('../realtime/sseBus');
 const { JWT_SECRET } = require('../../constants/constant');
+const { isDisabledAccount } = require('../middleware/auth');
 
+/** EventSource cannot set headers; the web client now uses fetch + Authorization. */
 function resolveUser(req) {
   const header = req.headers.authorization;
-  const headerToken = header && header.startsWith('Bearer ') ? header.slice(7) : null;
-  const queryToken = req.query?.token ? String(req.query.token) : null;
-  const token = headerToken || queryToken;
+  const token = header && header.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) return null;
   if (!JWT_SECRET) return null;
   try {
@@ -17,9 +17,16 @@ function resolveUser(req) {
   }
 }
 
-router.get('/sse', (req, res) => {
+router.get('/sse', async (req, res) => {
   const user = resolveUser(req);
   if (!user || !user.id) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    if (await isDisabledAccount(user)) {
+      return res.status(401).json({ error: 'This account is disabled', code: 'ACCOUNT_DISABLED' });
+    }
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
