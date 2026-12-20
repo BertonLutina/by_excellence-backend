@@ -8,6 +8,7 @@ const Client = require('../models/Client');
 const Provider = require('../models/Provider');
 const Admin = require('../models/Admin');
 const ServiceRequest = require('../models/ServiceRequest');
+const accountDeletion = require('../services/accountDeletionService');
 const { JWT_SECRET, JWT_EXPIRES_IN } = require('../../constants/constant');
 const { getEmailPrefs, mergeEmailPrefs } = require('../utils/emailPreferences');
 const { getInAppPrefs, mergeInAppPrefs } = require('../utils/inAppNotificationPreferences');
@@ -308,5 +309,33 @@ exports.changePassword = async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+};
+
+/**
+ * DELETE /api/auth/account — l'utilisateur ferme son propre compte (mot de passe requis).
+ * Les administrateurs ne peuvent pas se supprimer ici ; refusé tant qu'une mission est engagée.
+ */
+exports.deleteAccount = async (req, res) => {
+  try {
+    const userId = req.user?.id;
+    const role = req.user?.role;
+    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+    if (role !== 'client' && role !== 'provider') return res.status(403).json({ error: 'Forbidden' });
+    const password = req.body?.password;
+    if (typeof password !== 'string' || !password || password.length > 128) return res.status(400).json({ error: 'Password required' });
+
+    const user = await User.findByEmail(req.user.email);
+    if (!user || !(await bcrypt.compare(password, user.password_hash))) return res.status(401).json({ error: 'Password is incorrect' });
+
+    const provider = role === 'provider' ? await Provider.findByUserId(userId) : null;
+    const open = await accountDeletion.committedMissions({ userId, role, providerId: provider?.id });
+    if (open > 0) {
+      return res.status(409).json({ error: 'Active missions must be completed or cancelled first', code: 'ACTIVE_MISSIONS' });
+    }
+    await accountDeletion.anonymize({ userId, role });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Account deletion failed' });
   }
 };

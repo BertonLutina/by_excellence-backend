@@ -10,6 +10,7 @@ router.put('/email-notifications', authenticate, ctrl.updateEmailNotifications);
 router.put('/in-app-notifications', authenticate, ctrl.updateInAppNotifications);
 router.put('/profile', authenticate, ctrl.updateProfile);
 router.put('/change-password', authenticate, ctrl.changePassword);
+router.delete('/account', authenticate, authRouteRateLimit, ctrl.deleteAccount);
 
 router.get('/verify-email', ctrl.verifyEmail);
 router.post('/resend-verification', authRouteRateLimit, ctrl.resendVerification);
