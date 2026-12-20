@@ -8,6 +8,7 @@ const { isAdmin, providerIdForUser, pickFields } = require('../utils/entityAcces
 const { notifyReviewPublished } = require('../services/notificationService');
 const { assessReviewEligibility } = require('../utils/reviewEligibility');
 const { aggregateRating } = require('../utils/ratingAggregate');
+const { executeSQL } = require('../db/db');
 
 const base = createEntityController(Review, 'Review');
 
@@ -21,7 +22,9 @@ async function recomputeProviderRating(providerId) {
   if (!pid) return;
   try {
     const reviews = await Review.findAll({ filters: { provider_id: pid }, limit: 1000 });
-    const { rating, review_count } = aggregateRating(reviews);
+    // Les avis d'invités (QR) comptent aussi dans la note publique ; la table peut ne pas exister encore.
+    const guests = await executeSQL('SELECT rating FROM event_reviews WHERE provider_id = ?', [pid]).catch(() => []);
+    const { rating, review_count } = aggregateRating([...reviews, ...(Array.isArray(guests) ? guests : [])]);
     await Provider.update(pid, { rating, review_count });
   } catch (err) {
     console.warn('[recomputeProviderRating] failed:', err.message);

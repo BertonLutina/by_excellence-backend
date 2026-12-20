@@ -2,6 +2,9 @@ const User = require('../models/User');
 
 exports.list = async (req, res) => {
   try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const { role, search } = req.query;
     const users = await User.findAll({ role, search });
     res.json(users);

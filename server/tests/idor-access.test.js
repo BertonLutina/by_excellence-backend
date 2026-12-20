@@ -632,6 +632,42 @@ test('favorites GET /favorites/:id: un admin → 200', async (t) => {
   assert.equal(res.statusCode, 200);
 });
 
+// --- GET /users -------------------------------------------------------
+test('users GET /users: un client ne peut pas lister les comptes → 403', async (t) => {
+  let findCalled = false;
+  withStubs(t, [User, { findAll: async () => { findCalled = true; return []; } }]);
+  const req = { query: {}, user: { id: 99, role: 'client' } };
+  const res = createMockRes();
+
+  await userController.list(req, res);
+
+  assert.equal(res.statusCode, 403);
+  assert.equal(findCalled, false);
+});
+
+test('users GET /users: un prestataire ne peut pas lister les comptes → 403', async (t) => {
+  let findCalled = false;
+  withStubs(t, [User, { findAll: async () => { findCalled = true; return []; } }]);
+  const req = { query: { role: 'admin' }, user: { id: 8, role: 'provider' } };
+  const res = createMockRes();
+
+  await userController.list(req, res);
+
+  assert.equal(res.statusCode, 403);
+  assert.equal(findCalled, false);
+});
+
+test('users GET /users: un admin → 200', async (t) => {
+  withStubs(t, [User, { findAll: async () => [{ id: 1, email: 'admin@example.test', role: 'admin' }] }]);
+  const req = { query: {}, user: { id: 1, role: 'admin' } };
+  const res = createMockRes();
+
+  await userController.list(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.length, 1);
+});
+
 // --- GET /users/:id ---------------------------------------------------
 test('users GET /users/:id: un compte ne peut pas lire le profil d’un autre → 403', async (t) => {
   let findCalled = false;

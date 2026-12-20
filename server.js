@@ -113,6 +113,7 @@ mountSafe('/api/payments', './server/routes/payments');
 mountSafe('/api/escrow', './server/routes/escrow');
 mountSafe('/api/reviews', './server/routes/reviews');
 mountSafe('/api/messages', './server/routes/messages');
+app.use('/api', require('./server/middleware/mobileAdminGuard'));
 mountSafe('/api/service-items', './server/routes/serviceItems');
 mountSafe('/api/provider-availabilities', './server/routes/providerAvailabilities');
 mountSafe('/api/personal-planning', './server/routes/personalPlanning');
@@ -134,6 +135,8 @@ trace('routes mounted');
 
 const publicDir = path.join(__dirname, 'public');
 const uploadsDir = path.join(publicDir, 'uploads');
+mountSafe('/api/posts', './server/routes/posts');
+mountSafe('/api/event-reviews', './server/routes/eventReviews');
 app.use('/public', require('express').static(publicDir));
 app.use('/uploads', require('express').static(uploadsDir));
 trace(`public static: ${publicDir} (URLs /public/...); uploads alias: ${uploadsDir}`);

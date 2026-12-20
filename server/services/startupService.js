@@ -618,6 +618,93 @@ async function ensureSupportChatTables() {
   }
 }
 
+/** Avis des invités par QR : un lien secret par mission, un avis par compte et par mission. */
+async function ensureEventReviewsTables() {
+  try {
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`review_links\` (
+        \`request_id\` BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+        \`provider_id\` BIGINT UNSIGNED NOT NULL,
+        \`token\` CHAR(32) NOT NULL,
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY \`uq_review_link_token\` (\`token\`),
+        CONSTRAINT \`fk_rlink_request\` FOREIGN KEY (\`request_id\`) REFERENCES \`service_requests\`(\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_rlink_provider\` FOREIGN KEY (\`provider_id\`) REFERENCES \`providers\`(\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`event_reviews\` (
+        \`id\` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        \`request_id\` BIGINT UNSIGNED NOT NULL,
+        \`provider_id\` BIGINT UNSIGNED NOT NULL,
+        \`user_id\` BIGINT UNSIGNED NOT NULL,
+        \`author_name\` VARCHAR(80) NULL,
+        \`rating\` TINYINT NOT NULL,
+        \`comment\` VARCHAR(1000) NULL,
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY \`uq_event_review_once\` (\`request_id\`, \`user_id\`),
+        INDEX \`idx_event_review_provider\` (\`provider_id\`, \`id\`),
+        CONSTRAINT \`fk_erev_request\` FOREIGN KEY (\`request_id\`) REFERENCES \`service_requests\`(\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_erev_provider\` FOREIGN KEY (\`provider_id\`) REFERENCES \`providers\`(\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_erev_user\` FOREIGN KEY (\`user_id\`) REFERENCES \`users\`(\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+  } catch (e) {
+    console.warn('[startup] ensureEventReviewsTables:', e.message);
+  }
+}
+
+async function ensureProviderPostsTables() {
+  try {
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`provider_posts\` (
+        \`id\` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        \`provider_id\` BIGINT UNSIGNED NOT NULL,
+        \`kind\` ENUM('photo','video') NOT NULL DEFAULT 'photo',
+        \`media_url\` TEXT NOT NULL,
+        \`thumb_url\` TEXT NULL,
+        \`title\` VARCHAR(150) NOT NULL,
+        \`caption\` VARCHAR(1000) NULL,
+        \`event_label\` VARCHAR(150) NULL,
+        \`pinned\` TINYINT(1) NOT NULL DEFAULT 0,
+        \`status\` ENUM('published','hidden') NOT NULL DEFAULT 'published',
+        \`like_count\` INT UNSIGNED NOT NULL DEFAULT 0,
+        \`comment_count\` INT UNSIGNED NOT NULL DEFAULT 0,
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        \`updated_date\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT \`fk_post_provider\` FOREIGN KEY (\`provider_id\`) REFERENCES \`providers\`(\`id\`) ON DELETE CASCADE,
+        INDEX \`idx_post_feed\` (\`status\`, \`id\`),
+        INDEX \`idx_post_provider\` (\`provider_id\`, \`status\`, \`pinned\`, \`id\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`post_likes\` (
+        \`post_id\` BIGINT UNSIGNED NOT NULL,
+        \`user_id\` BIGINT UNSIGNED NOT NULL,
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (\`post_id\`, \`user_id\`),
+        CONSTRAINT \`fk_like_post\` FOREIGN KEY (\`post_id\`) REFERENCES \`provider_posts\`(\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_like_user\` FOREIGN KEY (\`user_id\`) REFERENCES \`users\`(\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`post_comments\` (
+        \`id\` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        \`post_id\` BIGINT UNSIGNED NOT NULL,
+        \`user_id\` BIGINT UNSIGNED NOT NULL,
+        \`body\` VARCHAR(500) NOT NULL,
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT \`fk_comment_post\` FOREIGN KEY (\`post_id\`) REFERENCES \`provider_posts\`(\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_comment_user\` FOREIGN KEY (\`user_id\`) REFERENCES \`users\`(\`id\`) ON DELETE CASCADE,
+        INDEX \`idx_comment_post\` (\`post_id\`, \`id\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    console.log('[startup] provider_posts tables ready');
+  } catch (e) {
+    console.warn('[startup] provider_posts tables creation failed:', e.message);
+  }
+}
+
 async function runStartupTasks() {
   await dropInstallmentCompletionTrigger();
   await ensureSupportChatTables();
@@ -629,6 +716,8 @@ async function runStartupTasks() {
   await ensurePersonalPlanningTable();
   await ensureProviderTeamMembersTable();
   await ensureDisputesTable();
+  await ensureProviderPostsTables();
+  await ensureEventReviewsTables();
   await runMigrations();
   await ensureSocialReelsJsonColumn();
   await runEnumWideningMigrations();

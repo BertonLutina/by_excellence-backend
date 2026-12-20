@@ -4,6 +4,8 @@ const {
   isSafeSqlIdentifier,
   sanitizeFilters,
   resolveSortColumn,
+  clampLimit,
+  clampOffset,
 } = require('../utils/sqlQueryGuards');
 
 test('isSafeSqlIdentifier rejects injection', () => {
@@ -42,4 +44,18 @@ test('sanitizeFilters coerces "true"/"false" query strings to 1/0 for TINYINT co
   const cols = ['status', 'is_verified', 'is_featured'];
   const out = sanitizeFilters({ status: 'active', is_verified: 'true', is_featured: 'false' }, cols);
   assert.deepEqual(out, { status: 'active', is_verified: 1, is_featured: 0 });
+});
+
+test('clampLimit caps oversized or invalid limits', () => {
+  assert.equal(clampLimit(20), 20);
+  assert.equal(clampLimit('99999'), 500);
+  assert.equal(clampLimit(-1), 100);
+  assert.equal(clampLimit('1;DROP'), 100);
+  assert.equal(clampLimit(undefined, 200), 200);
+});
+
+test('clampOffset rejects negative or invalid offsets', () => {
+  assert.equal(clampOffset(10), 10);
+  assert.equal(clampOffset(-4), 0);
+  assert.equal(clampOffset('nope'), 0);
 });
