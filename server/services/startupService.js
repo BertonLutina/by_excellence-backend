@@ -654,6 +654,43 @@ async function ensureEventReviewsTables() {
   }
 }
 
+/** Tags : vocabulaire commun, tags des prestataires et centres d'intérêt des utilisateurs. */
+async function ensureTagsTables() {
+  try {
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`tags\` (
+        \`id\` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        \`slug\` VARCHAR(60) NOT NULL,
+        \`label\` VARCHAR(40) NOT NULL,
+        \`is_preset\` TINYINT(1) NOT NULL DEFAULT 0,
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY \`uq_tag_slug\` (\`slug\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`provider_tags\` (
+        \`provider_id\` BIGINT UNSIGNED NOT NULL,
+        \`tag_id\` BIGINT UNSIGNED NOT NULL,
+        PRIMARY KEY (\`provider_id\`, \`tag_id\`),
+        INDEX \`idx_provider_tags_tag\` (\`tag_id\`),
+        CONSTRAINT \`fk_ptag_provider\` FOREIGN KEY (\`provider_id\`) REFERENCES \`providers\`(\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_ptag_tag\` FOREIGN KEY (\`tag_id\`) REFERENCES \`tags\`(\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`user_interests\` (
+        \`user_id\` BIGINT UNSIGNED NOT NULL,
+        \`tag_id\` BIGINT UNSIGNED NOT NULL,
+        PRIMARY KEY (\`user_id\`, \`tag_id\`),
+        CONSTRAINT \`fk_uint_user\` FOREIGN KEY (\`user_id\`) REFERENCES \`users\`(\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_uint_tag\` FOREIGN KEY (\`tag_id\`) REFERENCES \`tags\`(\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+  } catch (e) {
+    console.warn('[startup] ensureTagsTables:', e.message);
+  }
+}
+
 async function ensureProviderPostsTables() {
   try {
     await executeSQL(`
@@ -718,6 +755,7 @@ async function runStartupTasks() {
   await ensureDisputesTable();
   await ensureProviderPostsTables();
   await ensureEventReviewsTables();
+  await ensureTagsTables();
   await runMigrations();
   await ensureSocialReelsJsonColumn();
   await runEnumWideningMigrations();

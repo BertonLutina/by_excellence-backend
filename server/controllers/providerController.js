@@ -4,6 +4,7 @@ const { PortfolioImagesParseError } = require('../utils/portfolioImages');
 const { normalizeImageCrop, normalizeImagePosition } = require('../utils/imageCrop');
 const { serializeProviderRow } = require('../utils/serializeProvider');
 const { searchProviders } = require('../discovery/search');
+const { attachTags } = require('./tagController');
 const {
   computeProviderTier,
   isValidProviderTier,
@@ -178,7 +179,7 @@ module.exports = {
       const safeLimit = Math.min(Math.max(rawLimit, 1), 500);
       const safeOffset = Math.max(0, parseInt(offset, 10) || 0);
       const rows = await Provider.findAll({ filters, sort, limit: safeLimit, offset: safeOffset });
-      const payload = (Array.isArray(rows) ? rows : []).map((row) => presentProvider(row, req.user));
+      const payload = (await attachTags(Array.isArray(rows) ? rows : [])).map((row) => presentProvider(row, req.user));
       const wantTotal = include_total === '1' || include_total === 'true';
       if (wantTotal) {
         const total = await Provider.countAll({ filters });
@@ -194,7 +195,8 @@ module.exports = {
     try {
       const row = await Provider.findById(req.params.id);
       if (!row) return res.status(404).json({ error: 'Not found' });
-      return res.json(presentProvider(row, req.user));
+      const [withTags] = await attachTags([row]);
+      return res.json(presentProvider(withTags, req.user));
     } catch (err) {
       return res.status(500).json({ error: err.message });
     }
@@ -215,6 +217,7 @@ module.exports = {
       const criteria = {
         query: q.query || q.q || undefined,
         categoryId: num(q.category_id),
+        tags: String(q.tags || '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 10),
         city: q.city || undefined,
         tier: q.tier || undefined,
         verifiedOnly: bool(q.verified),
@@ -228,7 +231,7 @@ module.exports = {
       // Load candidates (active providers) and rank in-memory. As the catalog
       // grows, push the equality filters into Provider.findAll and rank the rest.
       const rows = await Provider.findAll({ filters: { status: 'active' }, limit: 1000 });
-      const ranked = searchProviders(rows, criteria);
+      const ranked = searchProviders(await attachTags(rows), criteria);
       // Serialize each row but keep the ranking fields the search added.
       const items = ranked.map((p) => ({
         ...presentProvider(p, req.user),

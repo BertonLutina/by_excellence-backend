@@ -137,6 +137,7 @@ mountSafe('/api/bookings', './server/routes/bookings');
 mountSafe('/api/favorites', './server/routes/favorites');
 mountSafe('/api/posts', './server/routes/posts');
 mountSafe('/api/event-reviews', './server/routes/eventReviews');
+mountSafe('/api/tags', './server/routes/tags');
 mountSafe('/api/functions', './server/routes/functions');
 mountSafe('/api/upload', './server/routes/upload');
 mountSafe('/api/demandes', './server/routes/demandes');

@@ -19,6 +19,7 @@ const SCORE_WEIGHTS = Object.freeze({
   verified: 15,
   premiumTier: 5,
   textMatch: 8,
+  tagMatch: 6,           // par tag demandé que le prestataire porte
   proximityMax: 20,      // full points when distance ~0, 0 at the radius edge
 });
 
@@ -26,8 +27,24 @@ function truthy(v) {
   return v === true || v === 1 || v === '1' || v === 'true';
 }
 
+function slugOf(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+function tagSlugs(p) {
+  return Array.isArray(p.tags) ? p.tags.map((t) => t.slug || slugOf(t.label)) : [];
+}
+
+/** Nombre de tags demandés que le prestataire porte. */
+function tagHits(p, c) {
+  if (!Array.isArray(c.tags) || !c.tags.length) return 0;
+  const mine = new Set(tagSlugs(p));
+  return c.tags.map(slugOf).filter((s) => s && mine.has(s)).length;
+}
+
 function textOf(p) {
-  return `${p.display_name || ''} ${p.profession || ''} ${p.bio || ''} ${p.city || ''}`.toLowerCase();
+  const tags = Array.isArray(p.tags) ? p.tags.map((t) => t.label).join(' ') : '';
+  return `${p.display_name || ''} ${p.profession || ''} ${p.bio || ''} ${p.city || ''} ${tags}`.toLowerCase();
 }
 
 function passesFilters(p, c, distanceKm) {
@@ -45,6 +62,7 @@ function passesFilters(p, c, distanceKm) {
     if (distanceKm == null) return false;                 // no coords -> excluded from geo search
     if (distanceKm > Number(c.near.radiusKm)) return false;
   }
+  if (Array.isArray(c.tags) && c.tags.length && tagHits(p, c) === 0) return false;
   if (c.query) {
     if (!textOf(p).includes(String(c.query).toLowerCase())) return false;
   }
@@ -58,6 +76,7 @@ function scoreProvider(p, c, distanceKm) {
   score += Math.min(Number(p.review_count) || 0, w.reviewCap) * w.reviewPerUnit;
   if (truthy(p.is_verified)) score += w.verified;
   if (p.provider_tier === 'premium') score += w.premiumTier;
+  score += tagHits(p, c) * w.tagMatch;
   if (c.query && textOf(p).includes(String(c.query).toLowerCase())) score += w.textMatch;
   if (c.near && distanceKm != null) {
     const r = Number(c.near.radiusKm) || 1;
