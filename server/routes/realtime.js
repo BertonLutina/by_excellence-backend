@@ -11,7 +11,8 @@ function resolveUser(req) {
   if (!token) return null;
   if (!JWT_SECRET) return null;
   try {
-    return jwt.verify(token, JWT_SECRET);
+    const claims = jwt.verify(token, JWT_SECRET);
+    return claims?.purpose ? null : claims; // un jeton provisoire 2FA n'ouvre pas le flux
   } catch {
     return null;
   }

@@ -30,7 +30,7 @@ function mobileAdminGuard(req, res, next) {
   // Connexion : on retient la réponse pour ne jamais livrer un jeton admin à un mobile.
   const send = res.json.bind(res);
   res.json = (payload) => {
-    if (payload?.user?.role === 'admin' && payload?.token) {
+    if ((payload?.user?.role === 'admin' && payload?.token) || payload?.requires_2fa || payload?.requires_2fa_setup) {
       res.status(403);
       return send({ error: 'Administration is web-only', code: 'ADMIN_WEB_ONLY' });
     }

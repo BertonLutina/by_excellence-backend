@@ -5,6 +5,9 @@ const authRouteRateLimit = require('../middleware/authRouteRateLimit');
 
 router.post('/register', authRouteRateLimit, ctrl.register);
 router.post('/login', authRouteRateLimit, ctrl.login);
+router.post('/2fa/setup', authRouteRateLimit, ctrl.twoFactorSetup);
+router.post('/2fa/enable', authRouteRateLimit, ctrl.twoFactorEnable);
+router.post('/2fa/verify', authRouteRateLimit, ctrl.twoFactorVerify);
 router.get('/me', authenticate, ctrl.me);
 router.put('/email-notifications', authenticate, ctrl.updateEmailNotifications);
 router.put('/in-app-notifications', authenticate, ctrl.updateInAppNotifications);

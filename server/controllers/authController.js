@@ -9,6 +9,8 @@ const Provider = require('../models/Provider');
 const Admin = require('../models/Admin');
 const ServiceRequest = require('../models/ServiceRequest');
 const accountDeletion = require('../services/accountDeletionService');
+const twoFactor = require('../services/twoFactorService');
+const twoFactorCrypto = require('../utils/twoFactorCrypto');
 const { JWT_SECRET, JWT_EXPIRES_IN } = require('../../constants/constant');
 const { getEmailPrefs, mergeEmailPrefs } = require('../utils/emailPreferences');
 const { getInAppPrefs, mergeInAppPrefs } = require('../utils/inAppNotificationPreferences');
@@ -102,29 +104,112 @@ exports.login = async (req, res) => {
       return res.status(403).json({ error: 'This account is disabled', code: 'ACCOUNT_DISABLED' });
     }
 
-    const safeUser = {
-      id: user.id,
-      email: user.email,
-      full_name: user.full_name,
-      role_id: user.role,
-      role: roleString(user),
-      is_email_verified: !!user.is_email_verified
-    };
-
-    if (client) {
-      safeUser.client = client;
-    }
-    if (provider) {
-      safeUser.provider = provider;
-    }
-    if (admin) {
-      safeUser.admin = admin;
+    // Administrateur : mot de passe seul ne suffit jamais (si la clé de chiffrement est configurée).
+    if (role === 'admin' && twoFactorCrypto.isConfigured()) {
+      const enrolled = await twoFactor.isEnabled(user.id);
+      return res.json({ [enrolled ? 'requires_2fa' : 'requires_2fa_setup']: true, challenge_token: signChallenge(user) });
     }
 
-    const token = signToken(safeUser);
-    res.json({ token, user: safeUser });
+    const safeUser = buildSessionUser(user, { client, provider, admin });
+    res.json({ token: signToken(safeUser), user: safeUser });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+};
+
+function buildSessionUser(user, { client, provider, admin }) {
+  const safeUser = {
+    id: user.id,
+    email: user.email,
+    full_name: user.full_name,
+    role_id: user.role,
+    role: roleString(user),
+    is_email_verified: !!user.is_email_verified,
+  };
+  if (client) safeUser.client = client;
+  if (provider) safeUser.provider = provider;
+  if (admin) safeUser.admin = admin;
+  return safeUser;
+}
+
+/** Jeton provisoire (5 min) délivré après le mot de passe d'un admin ; refusé partout sauf aux routes /2fa. */
+const signChallenge = (user) => jwt.sign({ id: user.id, purpose: 'admin-2fa' }, JWT_SECRET, { expiresIn: '5m' });
+
+function readChallenge(req) {
+  try {
+    const p = jwt.verify(String(req.body?.challenge_token || ''), JWT_SECRET);
+    return p && p.purpose === 'admin-2fa' ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+async function completeAdminLogin(userId, res, extra = {}) {
+  const user = await User.findById(userId);
+  const [client, provider, admin] = [null, null, await Admin.findByUserId(userId)];
+  if (!user || admin?.status === 'inactive') return res.status(403).json({ error: 'This account is disabled', code: 'ACCOUNT_DISABLED' });
+  const safeUser = buildSessionUser(user, { client, provider, admin });
+  return res.json({ token: signToken(safeUser), user: safeUser, ...extra });
+}
+
+/** Contexte commun des routes /2fa : jeton provisoire valide, compte admin, pas verrouillé. */
+async function twoFactorContext(req, res) {
+  if (!twoFactorCrypto.isConfigured()) { res.status(503).json({ error: 'Two-factor authentication is not configured' }); return null; }
+  const c = readChallenge(req);
+  if (!c) { res.status(401).json({ error: 'Invalid or expired challenge', code: 'CHALLENGE_EXPIRED' }); return null; }
+  const user = await User.findById(c.id);
+  if (!user || roleString(user) !== 'admin') { res.status(401).json({ error: 'Invalid or expired challenge', code: 'CHALLENGE_EXPIRED' }); return null; }
+  const lock = twoFactor.lockState(user.id);
+  if (lock.locked) { res.status(429).json({ error: 'Too many attempts. Try again later.', code: 'TWO_FACTOR_LOCKED', retry_after: lock.retryAfterSec }); return null; }
+  return user;
+}
+
+/** POST /auth/2fa/setup — génère le secret et l'adresse otpauth (QR code) ; refusé si déjà activée. */
+exports.twoFactorSetup = async (req, res) => {
+  try {
+    const user = await twoFactorContext(req, res);
+    if (!user) return;
+    if (await twoFactor.isEnabled(user.id)) return res.status(409).json({ error: 'Already enabled', code: 'ALREADY_ENABLED' });
+    res.json(await twoFactor.beginSetup(user.id, user.email));
+  } catch (err) {
+    res.status(500).json({ error: 'Two-factor setup failed' });
+  }
+};
+
+/** POST /auth/2fa/enable — premier code correct : active, renvoie les codes de secours et ouvre la session. */
+exports.twoFactorEnable = async (req, res) => {
+  try {
+    const user = await twoFactorContext(req, res);
+    if (!user) return;
+    const r = await twoFactor.confirmSetup(user.id, req.body?.code);
+    if (!r.ok) {
+      if (r.reason === 'bad_code') twoFactor.recordFailure(user.id);
+      return res.status(r.reason === 'no_setup' ? 409 : 401).json({ error: 'Invalid code', code: r.reason === 'no_setup' ? 'NO_SETUP' : 'BAD_CODE' });
+    }
+    twoFactor.clearFailures(user.id);
+    console.warn(`[2fa] enabled for admin user ${user.id}`);
+    return completeAdminLogin(user.id, res, { backup_codes: r.backupCodes });
+  } catch (err) {
+    res.status(500).json({ error: 'Two-factor activation failed' });
+  }
+};
+
+/** POST /auth/2fa/verify — code à 6 chiffres ou code de secours ; ouvre la session. */
+exports.twoFactorVerify = async (req, res) => {
+  try {
+    const user = await twoFactorContext(req, res);
+    if (!user) return;
+    const r = await twoFactor.verifyLogin(user.id, req.body?.code);
+    if (!r.ok) {
+      twoFactor.recordFailure(user.id);
+      console.warn(`[2fa] failed code for admin user ${user.id}`);
+      return res.status(401).json({ error: 'Invalid code', code: 'BAD_CODE' });
+    }
+    twoFactor.clearFailures(user.id);
+    if (r.method === 'backup') console.warn(`[2fa] backup code used by admin user ${user.id} (${r.remaining} left)`);
+    return completeAdminLogin(user.id, res, r.method === 'backup' ? { backup_codes_left: r.remaining } : {});
+  } catch (err) {
+    res.status(500).json({ error: 'Two-factor verification failed' });
   }
 };
 

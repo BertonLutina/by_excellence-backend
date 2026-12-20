@@ -24,6 +24,8 @@ export DB_NAME="by_excellence"
 
 export JWT_SECRET="CHANGE_ME_WITH_A_LONG_RANDOM_SECRET_AT_LEAST_32_CHARS"
 export JWT_EXPIRES_IN="7d"
+# Double authentification admin : clé de chiffrement des secrets (>= 32 caracteres aleatoires). Ne jamais la changer apres activation.
+export TWO_FACTOR_ENCRYPTION_KEY="CHANGE_ME_WITH_A_LONG_RANDOM_SECRET_AT_LEAST_32_CHARS"
 
 export SMTP_HOST="mail.gandi.net"
 export SMTP_PORT=587

@@ -8,6 +8,11 @@ const { FRONTEND_ORIGIN, APP_URL } = require('../../constants/constant');
 // We check information_schema first because MySQL (unlike MariaDB) does NOT
 // support `ADD COLUMN IF NOT EXISTS` — it raises a syntax error.
 const MIGRATIONS = [
+  // Double authentification des administrateurs (secret TOTP chiffré, jamais exposé par le modèle Admin).
+  { table: 'admins', column: 'two_factor_secret', ddl: 'two_factor_secret VARCHAR(255) NULL' },
+  { table: 'admins', column: 'two_factor_enabled', ddl: 'two_factor_enabled TINYINT(1) NOT NULL DEFAULT 0' },
+  { table: 'admins', column: 'two_factor_backup_codes', ddl: 'two_factor_backup_codes TEXT NULL' },
+  { table: 'admins', column: 'two_factor_last_step', ddl: 'two_factor_last_step BIGINT NULL' },
   // The provider's answer to a request to pay in instalments.
   { table: 'offers', column: 'installment_provider_status', ddl: "installment_provider_status ENUM('approved','rejected') NULL AFTER installment_status" },
   { table: 'payments',      column: 'due_date',          ddl: 'due_date DATETIME NULL AFTER paid_date' },
@@ -743,6 +748,9 @@ async function ensureProviderPostsTables() {
 }
 
 async function runStartupTasks() {
+  if (!require('../utils/twoFactorCrypto').isConfigured()) {
+    console.warn('[startup] TWO_FACTOR_ENCRYPTION_KEY absente ou < 32 caracteres : double authentification admin DÉSACTIVÉE');
+  }
   await dropInstallmentCompletionTrigger();
   await ensureSupportChatTables();
   await ensurePlatformReviewsTable();

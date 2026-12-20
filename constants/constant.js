@@ -97,6 +97,9 @@ module.exports = {
 
   JWT_SECRET: process.env.JWT_SECRET || '',
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
+  // Double authentification des administrateurs : clé qui chiffre les secrets TOTP en base (≥ 32 caractères).
+  // Vide = double authentification désactivée (avertissement au démarrage).
+  TWO_FACTOR_ENCRYPTION_KEY: process.env.TWO_FACTOR_ENCRYPTION_KEY || '',
 
   UPLOAD_DIR,
 

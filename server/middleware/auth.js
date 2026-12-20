@@ -26,6 +26,8 @@ const authenticate = async (req, res, next) => {
   if (!JWT_SECRET) return res.status(500).json({ error: 'Server JWT is not configured' });
   try {
     req.user = jwt.verify(token, JWT_SECRET);
+    // Un jeton provisoire de double authentification n'ouvre aucune route.
+    if (req.user?.purpose) throw new Error('not a session token');
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
@@ -53,7 +55,7 @@ const optionalAuth = async (req, res, next) => {
   }
   try {
     req.user = jwt.verify(token, JWT_SECRET);
-    if (await isDisabledAccount(req.user)) req.user = null;
+    if (req.user?.purpose || (await isDisabledAccount(req.user))) req.user = null;
   } catch {
     req.user = null;
   }
