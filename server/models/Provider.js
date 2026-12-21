@@ -8,9 +8,9 @@ const TABLE = 'providers';
 const COLUMNS = [
   'id', 'user_id', 'display_name', 'profession', 'bio', 'photo_url', 'banner_url',
   'photo_original_url', 'banner_original_url', 'photo_crop', 'banner_crop', 'banner_position',
-  'city', 'phone', 'lat', 'lng', 'category_id',
+  'city', 'phone', 'contact_email', 'lat', 'lng', 'category_id',
   'activity_type', 'suggested_category_name', 'suggested_category_type',
-  'price_from', 'provider_tier', 'premium_commission_percent', 'portfolio_images', 'career_highlights', 'is_verified', 'rating', 'review_count', 'status', 'company_name', 'structure_type', 'worker_count', 'siret', 'vat_number',
+  'price_from', 'provider_tier', 'premium_commission_percent', 'portfolio_images', 'career_highlights', 'is_verified', 'rating', 'review_count', 'status', 'company_name', 'structure_type', 'worker_count', 'siret', 'vat_number', 'account_country_code', 'international_account_number',
   'legal_address', 'coords', 'insurance_certificate', 'video_url',
   'website_url', 'facebook_url', 'instagram_url', 'tiktok_url', 'linkedin_url', 'youtube_url',
   'social_reels',
@@ -42,6 +42,7 @@ class Provider extends BaseModel {
     }
     this.city = body?.city;
     this.phone = body?.phone;
+    this.contact_email = body?.contact_email;
     this.lat = body?.lat;
     this.lng = body?.lng;
     this.category_id = body?.category_id;
@@ -70,6 +71,8 @@ class Provider extends BaseModel {
     this.worker_count = body?.worker_count;
     this.siret = body?.siret;
     this.vat_number = body?.vat_number;
+    this.account_country_code = body?.account_country_code;
+    this.international_account_number = body?.international_account_number;
     this.legal_address = body?.legal_address;
     this.coords = body?.coords;
     this.insurance_certificate = body?.insurance_certificate;

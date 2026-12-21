@@ -493,3 +493,96 @@ test('public provider profile hides phone and insurance certificate', async () =
   assert.equal(ownerRes.body.insurance_certificate, '/uploads/assurance.pdf');
   assert.equal(adminRes.body.phone, '0470000000');
 });
+
+test('onboarding: bank country and account number are normalized on update', async () => {
+  const originalUpdate = Provider.update;
+  const originalFindById = Provider.findById;
+  let captured = null;
+  Provider.findById = async () => ({ id: 10, user_id: 7, structure_type: 'solo', worker_count: 1 });
+  Provider.update = async (id, payload) => { captured = payload; return { id, ...payload }; };
+
+  const res = createMockRes();
+  await controller.update({
+    params: { id: 10 },
+    body: { account_country_code: ' be ', international_account_number: 'be68 5390 0754 7034' },
+    user: { id: 7, role: 'provider' },
+  }, res);
+
+  Provider.update = originalUpdate;
+  Provider.findById = originalFindById;
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(captured.account_country_code, 'BE');
+  assert.equal(captured.international_account_number, 'BE68539007547034');
+});
+
+test('onboarding: invalid bank country or account number returns 400', async () => {
+  const originalFindById = Provider.findById;
+  Provider.findById = async () => ({ id: 10, user_id: 7, structure_type: 'solo', worker_count: 1 });
+
+  const badCountry = createMockRes();
+  await controller.update({ params: { id: 10 }, body: { account_country_code: 'BEL' }, user: { id: 7, role: 'provider' } }, badCountry);
+  const badNumber = createMockRes();
+  await controller.update({ params: { id: 10 }, body: { international_account_number: '12' }, user: { id: 7, role: 'provider' } }, badNumber);
+
+  Provider.findById = originalFindById;
+
+  assert.equal(badCountry.statusCode, 400);
+  assert.equal(badNumber.statusCode, 400);
+});
+
+test('public provider profile hides the bank account, owner and admin still see it', async () => {
+  const originalFindById = Provider.findById;
+  Provider.findById = async () => ({
+    id: 3, user_id: 9, display_name: 'Awa',
+    account_country_code: 'SN', international_account_number: 'SN08SN0100152000048500003035',
+  });
+
+  const publicRes = createMockRes();
+  await controller.getOne({ params: { id: 3 }, user: null }, publicRes);
+  const otherRes = createMockRes();
+  await controller.getOne({ params: { id: 3 }, user: { id: 5, role: 'client' } }, otherRes);
+  const ownerRes = createMockRes();
+  await controller.getOne({ params: { id: 3 }, user: { id: 9, role: 'provider' } }, ownerRes);
+  const adminRes = createMockRes();
+  await controller.getOne({ params: { id: 3 }, user: { id: 1, role: 'admin' } }, adminRes);
+
+  Provider.findById = originalFindById;
+
+  for (const r of [publicRes, otherRes]) {
+    assert.equal(r.body.international_account_number, undefined);
+    assert.equal(r.body.account_country_code, undefined);
+  }
+  assert.equal(ownerRes.body.international_account_number, 'SN08SN0100152000048500003035');
+  assert.equal(adminRes.body.account_country_code, 'SN');
+});
+
+test('onboarding: le numéro de compte est validé selon le pays, y compris sur mise à jour partielle', async () => {
+  const originalUpdate = Provider.update;
+  const originalFindById = Provider.findById;
+  let captured = null;
+  Provider.findById = async () => ({ id: 10, user_id: 7, structure_type: 'solo', worker_count: 1, account_country_code: 'SN', international_account_number: null });
+  Provider.update = async (id, payload) => { captured = payload; return { id, ...payload }; };
+  const user = { id: 7, role: 'provider' };
+
+  // IBAN belge sur un compte déclaré au Sénégal : refusé
+  const wrong = createMockRes();
+  await controller.update({ params: { id: 10 }, body: { international_account_number: 'BE68539007547034' }, user }, wrong);
+  assert.equal(wrong.statusCode, 400);
+
+  // IBAN sénégalais sur un compte déclaré au Sénégal (pays pris en base) : accepté
+  const ok = createMockRes();
+  await controller.update({ params: { id: 10 }, body: { international_account_number: 'SN08 SN01 0015 2000 0485 0000 3035' }, user }, ok);
+  assert.equal(ok.statusCode, 200);
+  assert.equal(captured.account_country_code, 'SN');
+  assert.equal(captured.international_account_number, 'SN08SN0100152000048500003035');
+
+  // Nigeria : numéro local de 10 chiffres
+  const ng = createMockRes();
+  await controller.update({ params: { id: 10 }, body: { account_country_code: 'ng', international_account_number: '0123456789' }, user }, ng);
+  assert.equal(ng.statusCode, 200);
+  assert.equal(captured.account_country_code, 'NG');
+
+  Provider.update = originalUpdate;
+  Provider.findById = originalFindById;
+});

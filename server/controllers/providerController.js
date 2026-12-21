@@ -1,4 +1,5 @@
 const Provider = require('../models/Provider');
+const { executeSQL } = require('../db/db');
 const { notifyProfileReviewed } = require('../services/notificationService');
 const { PortfolioImagesParseError } = require('../utils/portfolioImages');
 const { normalizeImageCrop, normalizeImagePosition } = require('../utils/imageCrop');
@@ -10,6 +11,7 @@ const {
   isValidProviderTier,
 } = require('../utils/providerTier');
 const { isValidPremiumCommissionPercent } = require('../utils/commission');
+const { validateBankAccount, cleanNumber } = require('../utils/bankAccount');
 const { assertProviderCanBeActivated } = require('../utils/providerTaxIds');
 const { sendProviderVatReminder } = require('../services/providerVatReminderService');
 const profileReminder = require('../services/providerProfileReminderService');
@@ -35,13 +37,31 @@ const STRIPE_CONNECT_FIELDS = [
   'stripe_connect_requested_at',
 ];
 
-/** Phone and insurance papers stay off the public catalogue. */
-const PUBLIC_HIDDEN_FIELDS = ['phone', 'insurance_certificate'];
+/** Phone, contact email, insurance papers and bank account stay off the public catalogue. */
+const PUBLIC_HIDDEN_FIELDS = ['phone', 'contact_email', 'insurance_certificate', 'account_country_code', 'international_account_number'];
 
 function canSeePrivateProviderFields(user, row) {
   if (!user || !row) return false;
   if (user.role === 'admin') return true;
   return user.id != null && Number(row.user_id) === Number(user.id);
+}
+
+/**
+ * Admin list: expose the login email (users.email) as `email` so the table is never blank,
+ * falling back from the profile's contact_email. The login email itself is never editable here.
+ */
+async function attachLoginEmails(rows) {
+  const ids = [...new Set(rows.map((r) => r.user_id).filter((v) => v != null))];
+  if (!ids.length) return rows;
+  const found = await executeSQL(
+    `SELECT id, email, is_email_verified FROM users WHERE id IN (${ids.map(() => '?').join(',')})`,
+    ids
+  );
+  const byId = new Map((Array.isArray(found) ? found : []).map((u) => [Number(u.id), u]));
+  return rows.map((r) => {
+    const u = byId.get(Number(r.user_id));
+    return { ...r, login_email: u?.email ?? null, email: r.contact_email || u?.email || null, is_email_verified: u?.is_email_verified };
+  });
 }
 
 function presentProvider(row, user) {
@@ -51,7 +71,7 @@ function presentProvider(row, user) {
   return out;
 }
 
-function normalizeProviderPayload(body = {}, req = null) {
+function normalizeProviderPayload(body = {}, req = null, existing = null) {
   const data = { ...body };
   for (const field of STRIPE_CONNECT_FIELDS) delete data[field];
 
@@ -91,6 +111,15 @@ function normalizeProviderPayload(body = {}, req = null) {
     data.suggested_category_name = String(data.suggested_category_name).trim().slice(0, 150);
   }
 
+  // Email de contact : modifiable librement, indépendant de l'email de connexion.
+  if (Object.prototype.hasOwnProperty.call(data, 'contact_email')) {
+    const mail = String(data.contact_email || '').trim().toLowerCase();
+    if (mail && (mail.length > 255 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail))) {
+      return { ok: false, message: 'contact_email is not a valid email address' };
+    }
+    data.contact_email = mail || null;
+  }
+
   // BCE/KBO is stored as digits only (column is short); VAT is trimmed/uppercased.
   if (Object.prototype.hasOwnProperty.call(data, 'siret') && data.siret != null) {
     const digits = String(data.siret).replace(/\D/g, '').slice(0, 14);
@@ -99,6 +128,23 @@ function normalizeProviderPayload(body = {}, req = null) {
   if (Object.prototype.hasOwnProperty.call(data, 'vat_number') && data.vat_number != null) {
     const vat = String(data.vat_number).replace(/\s/g, '').toUpperCase();
     data.vat_number = vat || null;
+  }
+
+  // Compte bancaire : le format dépend du pays (IBAN avec longueur + clé de contrôle, ou numéro local).
+  // Sur une mise à jour partielle, on complète avec la valeur déjà en base.
+  const touchesBank = ['account_country_code', 'international_account_number'].some((f) => Object.prototype.hasOwnProperty.call(data, f));
+  if (touchesBank) {
+    const country = Object.prototype.hasOwnProperty.call(data, 'account_country_code') ? data.account_country_code : existing?.account_country_code;
+    const number = Object.prototype.hasOwnProperty.call(data, 'international_account_number') ? data.international_account_number : existing?.international_account_number;
+    if (!cleanNumber(country) && !cleanNumber(number)) {
+      data.account_country_code = null;
+      data.international_account_number = null;
+    } else {
+      const bank = validateBankAccount(country, number);
+      if (!bank.ok) return { ok: false, message: bank.message };
+      data.account_country_code = bank.country;
+      data.international_account_number = bank.number;
+    }
   }
 
   for (const field of ['photo_crop', 'banner_crop']) {
@@ -180,7 +226,9 @@ module.exports = {
       const safeLimit = Math.min(Math.max(rawLimit, 1), 500);
       const safeOffset = Math.max(0, parseInt(offset, 10) || 0);
       const rows = await Provider.findAll({ filters, sort, limit: safeLimit, offset: safeOffset });
-      const payload = (await attachTags(Array.isArray(rows) ? rows : [])).map((row) => presentProvider(row, req.user));
+      let withTags = await attachTags(Array.isArray(rows) ? rows : []);
+      if (req.user?.role === 'admin') withTags = await attachLoginEmails(withTags);
+      const payload = withTags.map((row) => presentProvider(row, req.user));
       const wantTotal = include_total === '1' || include_total === 'true';
       if (wantTotal) {
         const total = await Provider.countAll({ filters });
@@ -298,7 +346,7 @@ module.exports = {
         return res.status(403).json({ error: 'Forbidden' });
       }
 
-      const normalized = normalizeProviderPayload(req.body, req);
+      const normalized = normalizeProviderPayload(req.body, req, existing);
       if (!normalized.ok) return res.status(normalized.status || 400).json({ error: normalized.message });
 
       const struct = normalizeStructureForWrite(req.body, existing);

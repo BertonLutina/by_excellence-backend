@@ -22,6 +22,9 @@ const MIGRATIONS = [
   { table: 'service_items', column: 'stripe_product_id', ddl: 'stripe_product_id VARCHAR(255) NULL AFTER image_url' },
   { table: 'service_items', column: 'stripe_price_id',   ddl: 'stripe_price_id VARCHAR(255) NULL AFTER stripe_product_id' },
   { table: 'providers',     column: 'lat',               ddl: 'lat DECIMAL(10,7) NULL' },
+  // Compte bancaire du prestataire (onboarding, obligatoire) : pays + IBAN, jamais exposés publiquement.
+  { table: 'providers',     column: 'account_country_code',          ddl: 'account_country_code CHAR(2) NULL' },
+  { table: 'providers',     column: 'international_account_number',  ddl: 'international_account_number VARCHAR(34) NULL' },
   { table: 'providers',     column: 'lng',               ddl: 'lng DECIMAL(10,7) NULL' },
   // Per-offer chat thread (admin <-> provider) — separate from per-request chat (client <-> admin/provider).
   { table: 'messages',      column: 'offer_id',          ddl: 'offer_id BIGINT UNSIGNED NULL AFTER request_id' },
@@ -82,6 +85,8 @@ const MIGRATIONS = [
   { table: 'clients', column: 'billing_address', ddl: 'billing_address VARCHAR(500) NULL AFTER company_name' },
   { table: 'clients', column: 'photo_url', ddl: 'photo_url VARCHAR(500) NULL AFTER billing_address' },
   { table: 'providers', column: 'phone', ddl: 'phone VARCHAR(50) NULL AFTER city' },
+  // Email de contact du profil, distinct de l'email de connexion (users.email).
+  { table: 'providers', column: 'contact_email', ddl: 'contact_email VARCHAR(255) NULL AFTER phone' },
   // Escrow columns: Payment writes them on every insert.
   { table: 'payments', column: 'escrow_status', ddl: 'escrow_status VARCHAR(16) NULL AFTER status' },
   { table: 'payments', column: 'auto_release_at', ddl: 'auto_release_at DATETIME NULL AFTER escrow_status' },
@@ -693,9 +698,28 @@ async function ensureTagsTables() {
         CONSTRAINT \`fk_uint_tag\` FOREIGN KEY (\`tag_id\`) REFERENCES \`tags\`(\`id\`) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+    await seedPresetTags();
   } catch (e) {
     console.warn('[startup] ensureTagsTables:', e.message);
   }
+}
+
+/**
+ * Le catalogue de tags (constants/presetTags.js) doit exister en base : les filtres de recherche des
+ * prestataires s'appuient sur la table `tags`. À chaque démarrage on insère ceux qui manquent
+ * (INSERT IGNORE sur le slug : aucun doublon, les tags existants et leurs liens ne sont pas touchés).
+ */
+async function seedPresetTags() {
+  const { allPresetTags } = require('../constants/presetTags');
+  const { normalizeTag } = require('../utils/tags');
+  const seen = new Set();
+  for (const raw of allPresetTags()) {
+    const t = normalizeTag(raw);
+    if (!t || seen.has(t.slug)) continue;
+    seen.add(t.slug);
+    await executeSQL('INSERT IGNORE INTO tags (slug, label, is_preset) VALUES (?, ?, 1)', [t.slug, t.label]);
+  }
+  await executeSQL(`UPDATE tags SET is_preset = 1 WHERE slug IN (${[...seen].map(() => '?').join(',')})`, [...seen]);
 }
 
 /** Fréquentation : une ligne par page vue, visiteur anonyme (hash quotidien), aucune donnée personnelle. */
