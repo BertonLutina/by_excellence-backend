@@ -75,7 +75,7 @@ done
 shopt -u dotglob nullglob
 
 cp "$ROOT/server.js" "$ROOT/package.json" "$ROOT/package-lock.json" "$DEST/"
-rsync -a --delete --exclude '__tests__/' --exclude 'tests/' --exclude '*.test.js' "$ROOT/server/" "$DEST/server/"
+rsync -a --delete --exclude '.env*' --exclude 'env.sh' --exclude '__tests__/' --exclude 'tests/' --exclude '*.test.js' "$ROOT/server/" "$DEST/server/"
 rsync -a --delete "$ROOT/constants/" "$DEST/constants/"
 rsync -a --delete "$ROOT/scripts/" "$DEST/scripts/"
 rsync -a --delete --exclude 'uploads/' "$ROOT/public/" "$DEST/public/"

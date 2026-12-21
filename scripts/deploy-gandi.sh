@@ -64,7 +64,7 @@ ssh "${SSH_OPTS[@]}" "$TARGET" "test -d '$GANDI_REMOTE_DIR'" || die "Dossier dis
 # --- 2b. Double authentification admin : la clé doit déjà être sur le serveur ----
 # On lit seulement la LONGUEUR de la clé dans /private/env.sh, jamais sa valeur.
 say "Vérification de TWO_FACTOR_ENCRYPTION_KEY sur le serveur"
-KEYLEN="$(ssh "${SSH_OPTS[@]}" "$TARGET" 'for f in /private/env.sh /srv/data/web/vhosts/default/private/env.sh /lamp0/private/env.sh; do if [ -f "$f" ]; then . "$f" >/dev/null 2>&1; echo "${#TWO_FACTOR_ENCRYPTION_KEY}"; exit 0; fi; done; echo -1' 2>/dev/null || echo -1)"
+KEYLEN="$(ssh "${SSH_OPTS[@]}" "$TARGET" 'for f in /private/env.sh /srv/data/web/vhosts/default/private/env.sh /lamp0/private/env.sh /srv/data/web/vhosts/default/.env /lamp0/web/vhosts/default/.env; do if [ -f "$f" ]; then . "$f" >/dev/null 2>&1; echo "${#TWO_FACTOR_ENCRYPTION_KEY}"; exit 0; fi; done; echo -1' 2>/dev/null || echo -1)"
 if [ "${KEYLEN:--1}" -ge 32 ] 2>/dev/null; then
   echo "TWO_FACTOR_ENCRYPTION_KEY présente ($KEYLEN caractères)."
 else
@@ -82,7 +82,7 @@ say "Envoi du back-end"
 cd "$BACKEND_DIR"
 # Dossiers de code : miroir exact (supprime les fichiers retirés), tests et caches exclus.
 for d in server constants scripts; do
-  "${RSYNC[@]}" --delete --exclude 'tests/' --exclude '.DS_Store' "$d/" "$TARGET:$GANDI_REMOTE_DIR/$d/"
+  "${RSYNC[@]}" --delete --exclude 'tests/' --exclude '.DS_Store' --exclude '.env*' --exclude 'env.sh' --exclude 'private/' "$d/" "$TARGET:$GANDI_REMOTE_DIR/$d/"
 done
 # Fichiers racine : liste explicite, rien d'autre ne part.
 "${RSYNC[@]}" server.js package.json package-lock.json "$TARGET:$GANDI_REMOTE_DIR/"
