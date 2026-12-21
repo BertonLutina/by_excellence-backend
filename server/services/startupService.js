@@ -8,6 +8,8 @@ const { FRONTEND_ORIGIN, APP_URL } = require('../../constants/constant');
 // We check information_schema first because MySQL (unlike MariaDB) does NOT
 // support `ADD COLUMN IF NOT EXISTS` — it raises a syntax error.
 const MIGRATIONS = [
+  // Pages autorisées d'un admin (liste JSON) ; les admins « rois » voient tout.
+  { table: 'admins', column: 'permissions', ddl: 'permissions TEXT NULL' },
   // Double authentification des administrateurs (secret TOTP chiffré, jamais exposé par le modèle Admin).
   { table: 'admins', column: 'two_factor_secret', ddl: 'two_factor_secret VARCHAR(255) NULL' },
   { table: 'admins', column: 'two_factor_enabled', ddl: 'two_factor_enabled TINYINT(1) NOT NULL DEFAULT 0' },

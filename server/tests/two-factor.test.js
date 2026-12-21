@@ -42,6 +42,12 @@ Client.findByUserId = async () => null;
 Provider.findByUserId = async () => null;
 ServiceRequest.attachClientIdByEmail = async () => {};
 
+const mailer = require('../utils/mailer');
+let sent = [];
+mailer.isMailConfigured = () => true;
+mailer.sendMail = async (m) => { sent.push(m); };
+const lastCode = () => (sent[sent.length - 1].html.match(/>(\d{6})</) || [])[1];
+
 const auth = require('../controllers/authController');
 const { authenticate } = require('../middleware/auth');
 
@@ -68,11 +74,17 @@ test('chiffrement : aller-retour, clé fausse refusée, jamais en clair', () => 
   assert.equal(cipher.isConfigured('k'.repeat(32)), true);
 });
 
-test('connexion admin : le mot de passe seul ne donne aucun jeton de session', async () => {
+test('connexion admin : le mot de passe seul ne donne aucun jeton de session ; un code part par e-mail', async () => {
+  sent = [];
   const r = await call(auth.login, { email: 'admin@example.com', password: 'motdepasse1' });
   assert.equal(r.body.token, undefined);
-  assert.equal(r.body.requires_2fa_setup, true);
+  assert.equal(r.body.requires_2fa, true);
+  assert.equal(r.body.method, 'email');
   assert.ok(r.body.challenge_token);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, 'admin@example.com');
+  assert.match(lastCode(), /^\d{6}$/);
+  assert.ok(!JSON.stringify(r.body).includes(lastCode()), 'le code ne figure pas dans la réponse');
 });
 
 test('le jeton provisoire n’ouvre aucune route protégée', async () => {
@@ -84,34 +96,28 @@ test('le jeton provisoire n’ouvre aucune route protégée', async () => {
   assert.equal(res.statusCode, 401);
 });
 
-test('activation puis connexion en deux temps, avec codes de secours', async () => {
-  const { challenge_token: c1 } = (await call(auth.login, { email: 'admin@example.com', password: 'motdepasse1' })).body;
-  const setup = await call(auth.twoFactorSetup, { challenge_token: c1 });
-  assert.equal(setup.statusCode, 200);
-  assert.match(setup.body.otpauth_url, /^otpauth:\/\/totp\//);
-  assert.ok(!row.two_factor_secret.includes(setup.body.secret), 'secret chiffré en base');
+test('code par e-mail : faux refusé, bon accepté une seule fois, envoi impossible = pas de session', async () => {
+  require('../services/twoFactorService').clearFailures(3);
+  sent = [];
+  const { challenge_token } = (await call(auth.login, { email: 'admin@example.com', password: 'motdepasse1' })).body;
+  const code = lastCode();
+  assert.equal((await call(auth.twoFactorVerify, { challenge_token, code: '000000' })).statusCode, 401);
+  const ok = await call(auth.twoFactorVerify, { challenge_token, code });
+  assert.equal(ok.statusCode, 200);
+  assert.ok(ok.body.token);
+  assert.equal((await call(auth.twoFactorVerify, { challenge_token, code })).statusCode, 401, 'un code ne sert qu’une fois');
 
-  const secret = setup.body.secret;
-  assert.equal((await call(auth.twoFactorEnable, { challenge_token: c1, code: '000000' })).statusCode, 401);
-  const code = totp.codeAt(secret, totp.stepOf());
-  const enabled = await call(auth.twoFactorEnable, { challenge_token: c1, code });
-  assert.equal(enabled.statusCode, 200);
-  assert.ok(enabled.body.token);
-  assert.equal(enabled.body.backup_codes.length, 8);
-  assert.equal(JSON.stringify(enabled.body.user).includes('two_factor'), false, 'aucun secret dans la réponse');
+  // Un code ne sert pas pour un autre compte.
+  const other = require('../services/adminLoginCode').digest(99, code);
+  assert.notEqual(other, jwt.decode(challenge_token).ch);
 
-  // Reconnexion : étape 2 exigée.
-  const login = (await call(auth.login, { email: 'admin@example.com', password: 'motdepasse1' })).body;
-  assert.equal(login.requires_2fa, true);
-  assert.equal(login.token, undefined);
-  // Code déjà utilisé : refusé (rejeu). Le code du pas suivant est accepté.
-  assert.equal((await call(auth.twoFactorVerify, { challenge_token: login.challenge_token, code })).statusCode, 401);
-  const next = totp.codeAt(secret, totp.stepOf() + 1);
-  assert.equal((await call(auth.twoFactorVerify, { challenge_token: login.challenge_token, code: next })).statusCode, 200);
-  // Code de secours : valable une seule fois.
-  const backup = enabled.body.backup_codes[0];
-  assert.equal((await call(auth.twoFactorVerify, { challenge_token: login.challenge_token, code: backup })).statusCode, 200);
-  assert.equal((await call(auth.twoFactorVerify, { challenge_token: login.challenge_token, code: backup })).statusCode, 401);
+  // Si l'e-mail ne part pas, aucune session n'est ouverte.
+  const prev = mailer.sendMail;
+  mailer.sendMail = async () => { throw new Error('smtp down'); };
+  const down = await call(auth.login, { email: 'admin@example.com', password: 'motdepasse1' });
+  mailer.sendMail = prev;
+  assert.equal(down.statusCode, 503);
+  assert.equal(down.body.token, undefined);
 });
 
 test('5 échecs : compte verrouillé', async () => {

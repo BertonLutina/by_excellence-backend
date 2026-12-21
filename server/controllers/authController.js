@@ -11,6 +11,7 @@ const ServiceRequest = require('../models/ServiceRequest');
 const accountDeletion = require('../services/accountDeletionService');
 const twoFactor = require('../services/twoFactorService');
 const twoFactorCrypto = require('../utils/twoFactorCrypto');
+const adminLoginCode = require('../services/adminLoginCode');
 const { JWT_SECRET, JWT_EXPIRES_IN } = require('../../constants/constant');
 const { getEmailPrefs, mergeEmailPrefs } = require('../utils/emailPreferences');
 const { getInAppPrefs, mergeInAppPrefs } = require('../utils/inAppNotificationPreferences');
@@ -104,10 +105,15 @@ exports.login = async (req, res) => {
       return res.status(403).json({ error: 'This account is disabled', code: 'ACCOUNT_DISABLED' });
     }
 
-    // Administrateur : mot de passe seul ne suffit jamais (si la clé de chiffrement est configurée).
-    if (role === 'admin' && twoFactorCrypto.isConfigured()) {
-      const enrolled = await twoFactor.isEnabled(user.id);
-      return res.json({ [enrolled ? 'requires_2fa' : 'requires_2fa_setup']: true, challenge_token: signChallenge(user) });
+    // Administrateur : le mot de passe seul ne suffit jamais. Un code à 6 chiffres part par e-mail.
+    if (role === 'admin') {
+      try {
+        const challenge_token = await adminLoginCode.issue(user);
+        return res.json({ requires_2fa: true, method: 'email', challenge_token });
+      } catch (err) {
+        console.error('[2fa] impossible d\'envoyer le code admin :', err.message);
+        return res.status(503).json({ error: 'Unable to send the login code', code: 'CODE_NOT_SENT' });
+      }
     }
 
     const safeUser = buildSessionUser(user, { client, provider, admin });
@@ -154,8 +160,8 @@ async function completeAdminLogin(userId, res, extra = {}) {
 
 /** Contexte commun des routes /2fa : jeton provisoire valide, compte admin, pas verrouillé. */
 async function twoFactorContext(req, res) {
-  if (!twoFactorCrypto.isConfigured()) { res.status(503).json({ error: 'Two-factor authentication is not configured' }); return null; }
   const c = readChallenge(req);
+  if (!(c && c.mode === 'email') && !twoFactorCrypto.isConfigured()) { res.status(503).json({ error: 'Two-factor authentication is not configured' }); return null; }
   if (!c) { res.status(401).json({ error: 'Invalid or expired challenge', code: 'CHALLENGE_EXPIRED' }); return null; }
   const user = await User.findById(c.id);
   if (!user || roleString(user) !== 'admin') { res.status(401).json({ error: 'Invalid or expired challenge', code: 'CHALLENGE_EXPIRED' }); return null; }
@@ -199,6 +205,16 @@ exports.twoFactorVerify = async (req, res) => {
   try {
     const user = await twoFactorContext(req, res);
     if (!user) return;
+    const challenge = readChallenge(req);
+    if (challenge?.mode === 'email') {
+      if (!adminLoginCode.verify(challenge, req.body?.code)) {
+        twoFactor.recordFailure(user.id);
+        console.warn(`[2fa] failed email code for admin user ${user.id}`);
+        return res.status(401).json({ error: 'Invalid code', code: 'BAD_CODE' });
+      }
+      twoFactor.clearFailures(user.id);
+      return completeAdminLogin(user.id, res);
+    }
     const r = await twoFactor.verifyLogin(user.id, req.body?.code);
     if (!r.ok) {
       twoFactor.recordFailure(user.id);
@@ -210,6 +226,22 @@ exports.twoFactorVerify = async (req, res) => {
     return completeAdminLogin(user.id, res, r.method === 'backup' ? { backup_codes_left: r.remaining } : {});
   } catch (err) {
     res.status(500).json({ error: 'Two-factor verification failed' });
+  }
+};
+
+/** POST /auth/2fa/resend — nouveau code par e-mail (au plus un toutes les 30 s par compte). */
+const lastSent = new Map();
+exports.twoFactorResend = async (req, res) => {
+  try {
+    const user = await twoFactorContext(req, res);
+    if (!user) return;
+    const wait = (lastSent.get(user.id) || 0) + 30000 - Date.now();
+    if (wait > 0) return res.status(429).json({ error: 'Please wait', code: 'RESEND_WAIT', retry_after: Math.ceil(wait / 1000) });
+    lastSent.set(user.id, Date.now());
+    const challenge_token = await adminLoginCode.issue(user);
+    return res.json({ requires_2fa: true, method: 'email', challenge_token });
+  } catch {
+    return res.status(503).json({ error: 'Unable to send the login code', code: 'CODE_NOT_SENT' });
   }
 };
 

@@ -81,6 +81,7 @@ CREATE TABLE admins (
     user_id BIGINT UNSIGNED NOT NULL,
     full_name VARCHAR(150),
     status ENUM('active','inactive','pending') NOT NULL DEFAULT 'active',
+    permissions TEXT NULL,
     two_factor_secret VARCHAR(255) NULL,
     two_factor_enabled TINYINT(1) NOT NULL DEFAULT 0,
     two_factor_backup_codes TEXT NULL,

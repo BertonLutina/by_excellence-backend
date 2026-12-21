@@ -99,6 +99,8 @@ module.exports = {
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
   // Double authentification des administrateurs : clé qui chiffre les secrets TOTP en base (≥ 32 caractères).
   // Vide = double authentification désactivée (avertissement au démarrage).
+  // Admins « rois » : voient tout et gèrent les autres admins. Adresses séparées par des virgules.
+  SUPER_ADMIN_EMAILS: process.env.SUPER_ADMIN_EMAILS || 'byexcellence-as@gmail.com,berton.lutina@hotmail.com',
   TWO_FACTOR_ENCRYPTION_KEY: process.env.TWO_FACTOR_ENCRYPTION_KEY || '',
 
   UPLOAD_DIR,

@@ -4,12 +4,13 @@
  */
 const express = require('express');
 const { authenticate, requireRole } = require('../middleware/auth');
+const { requireAdminPermission } = require('../middleware/adminPermission');
 const requireStripeConfigured = require('../middleware/requireStripeConfigured');
 const ctrl = require('../controllers/stripePlatformController');
 
 const router = express.Router();
 
-const chain = [authenticate, requireRole('admin'), requireStripeConfigured];
+const chain = [authenticate, requireRole('admin'), requireAdminPermission('payments'), requireStripeConfigured];
 
 // --- payment_methods ---
 router.post('/payment_methods/:id/detach', chain, ctrl.paymentMethodsDetach);

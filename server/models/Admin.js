@@ -2,7 +2,7 @@
 const BaseModel = require('./BaseModel');
 
 const TABLE = 'admins';
-const COLUMNS = ['id', 'user_id', 'full_name', 'status', 'created_at', 'updated_date'];
+const COLUMNS = ['id', 'user_id', 'full_name', 'status', 'permissions', 'created_at', 'updated_date'];
 
 class Admin extends BaseModel {
   constructor(body = {}) {
@@ -11,6 +11,7 @@ class Admin extends BaseModel {
     this.user_id = body?.user_id;
     this.full_name = body?.full_name;
     this.status = body?.status;
+    this.permissions = body?.permissions;
     this.created_at = body?.created_at;
     this.updated_date = body?.updated_date;
   }

@@ -100,7 +100,13 @@ test('un prestataire ou un admin désactivé ne peut plus se connecter', async (
   const blockedAdmin = await login('inactive', 'admin');
   assert.equal(blockedAdmin.statusCode, 403);
   assert.equal(blockedAdmin.body.code, 'ACCOUNT_DISABLED');
-  assert.equal((await login('active', 'admin')).statusCode, 200);
+  const mailer = require('../utils/mailer');
+  mailer.isMailConfigured = () => true;
+  mailer.sendMail = async () => {};
+  const active = await login('active', 'admin');
+  assert.equal(active.statusCode, 200);
+  assert.equal(active.body.requires_2fa, true); // l'admin actif reçoit un code, pas de session directe
+  assert.equal(active.body.token, undefined);
 });
 
 test('un jeton expiré est refusé, même s’il a été signé avec le bon secret', async () => {
