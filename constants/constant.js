@@ -95,6 +95,9 @@ module.exports = {
   CORS_ORIGINS: process.env.CORS_ORIGINS || '',
   ALLOW_LOCAL_DEV_CORS: bool(process.env.ALLOW_LOCAL_DEV_CORS, !IS_PROD),
 
+  // Hôte dédié à l'espace admin (ex. admin.byexcellence-as.com). Vide = pas de restriction.
+  ADMIN_HOST: process.env.ADMIN_HOST || '',
+
   JWT_SECRET: process.env.JWT_SECRET || '',
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
   // Double authentification des administrateurs : clé qui chiffre les secrets TOTP en base (≥ 32 caractères).

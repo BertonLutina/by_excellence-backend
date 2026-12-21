@@ -10,8 +10,9 @@ const Admin = require('../models/Admin');
 const ServiceRequest = require('../models/ServiceRequest');
 const accountDeletion = require('../services/accountDeletionService');
 const twoFactor = require('../services/twoFactorService');
+const { loginAllowedOnHost } = require('../utils/adminHost');
 const twoFactorCrypto = require('../utils/twoFactorCrypto');
-const { JWT_SECRET, JWT_EXPIRES_IN } = require('../../constants/constant');
+const { JWT_SECRET, JWT_EXPIRES_IN, ADMIN_HOST } = require('../../constants/constant');
 const { getEmailPrefs, mergeEmailPrefs } = require('../utils/emailPreferences');
 const { getInAppPrefs, mergeInAppPrefs } = require('../utils/inAppNotificationPreferences');
 
@@ -99,6 +100,10 @@ exports.login = async (req, res) => {
 
     // The administrator deactivated this account (client, provider or admin).
     const role = roleString(user);
+    // Espace admin sur son propre domaine : réponse volontairement identique à un mauvais mot de passe.
+    if (!loginAllowedOnHost({ adminHost: ADMIN_HOST, requestHost: req.hostname, role })) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
     const profile = role === 'client' ? client : role === 'provider' ? provider : role === 'admin' ? admin : null;
     if (profile?.status === 'inactive') {
       return res.status(403).json({ error: 'This account is disabled', code: 'ACCOUNT_DISABLED' });

@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { executeSQL } = require('../db/db');
-const { JWT_SECRET } = require('../../constants/constant');
+const { JWT_SECRET, ADMIN_HOST } = require('../../constants/constant');
+const { loginAllowedOnHost } = require('../utils/adminHost');
 
 const DISABLED_STATUS_SQL = {
   client: 'SELECT status FROM clients WHERE user_id = ? LIMIT 1',
@@ -31,6 +32,10 @@ const authenticate = async (req, res, next) => {
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
+  // Espace admin exclusif à ADMIN_HOST : un jeton admin ne sert à rien sur le site public (et inversement).
+  if (!loginAllowedOnHost({ adminHost: ADMIN_HOST, requestHost: req.hostname, role: req.user?.role })) {
+    return res.status(403).json({ error: 'Wrong host for this account', code: 'WRONG_HOST' });
+  }
   try {
     if (await isDisabledAccount(req.user)) {
       return res.status(401).json({ error: 'This account is disabled', code: 'ACCOUNT_DISABLED' });
@@ -55,7 +60,11 @@ const optionalAuth = async (req, res, next) => {
   }
   try {
     req.user = jwt.verify(token, JWT_SECRET);
-    if (req.user?.purpose || (await isDisabledAccount(req.user))) req.user = null;
+    if (
+      req.user?.purpose ||
+      !loginAllowedOnHost({ adminHost: ADMIN_HOST, requestHost: req.hostname, role: req.user?.role }) ||
+      (await isDisabledAccount(req.user))
+    ) req.user = null;
   } catch {
     req.user = null;
   }
