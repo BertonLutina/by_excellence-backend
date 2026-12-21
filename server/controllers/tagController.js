@@ -78,7 +78,10 @@ async function attachTags(providers) {
   }
 }
 
+const idOf = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : null; };
+
 module.exports = {
+  _upsertTags: upsertTags,
   attachTags,
   tagsOfProviders,
 
@@ -139,6 +142,69 @@ module.exports = {
         await executeSQL('INSERT IGNORE INTO provider_tags (provider_id, tag_id) VALUES (?, ?)', [pid, t.id]);
       }
       return res.json({ items: saved.map((t) => ({ slug: t.slug, label: t.label })) });
+    } catch {
+      return res.status(500).json({ error: 'Server error' });
+    }
+  },
+
+  /** Admin : tous les tags avec leur usage (prestataires / centres d'intérêt). */
+  adminList: async (_req, res) => {
+    try {
+      const items = rows(await executeSQL(
+        `SELECT t.id, t.slug, t.label, t.is_preset, t.created_at,
+                (SELECT COUNT(*) FROM provider_tags pt WHERE pt.tag_id = t.id) AS providers_count,
+                (SELECT COUNT(*) FROM user_interests ui WHERE ui.tag_id = t.id) AS interests_count
+           FROM tags t ORDER BY t.label LIMIT 5000`,
+      ));
+      return res.json({ items });
+    } catch {
+      return res.status(500).json({ error: 'Server error' });
+    }
+  },
+
+  /** Admin : ajoute un tag (réutilise l'existant s'il ne diffère que par la casse, les accents ou le pluriel). */
+  adminCreate: async (req, res) => {
+    try {
+      const t = normalizeTag(req.body?.label);
+      if (!t) return res.status(400).json({ error: 'Invalid tag' });
+      const known = rows(await executeSQL('SELECT id, slug, label FROM tags LIMIT 20000'));
+      const k = tagMatchKey(t.label);
+      const dup = known.find((r) => tagMatchKey(r.label) === k);
+      if (dup) return res.status(409).json({ error: 'Tag already exists', existing: dup.label });
+      await executeSQL('INSERT INTO tags (slug, label, is_preset) VALUES (?, ?, 0)', [t.slug, t.label]);
+      const [row] = rows(await executeSQL('SELECT id, slug, label FROM tags WHERE slug = ?', [t.slug]));
+      return res.status(201).json(row || t);
+    } catch {
+      return res.status(500).json({ error: 'Server error' });
+    }
+  },
+
+  /** Admin : renomme un tag (refusé s'il devient le même qu'un autre tag). */
+  adminRename: async (req, res) => {
+    try {
+      const id = idOf(req.params.id);
+      const t = normalizeTag(req.body?.label);
+      if (!id || !t) return res.status(400).json({ error: 'Invalid tag' });
+      const known = rows(await executeSQL('SELECT id, slug, label FROM tags LIMIT 20000'));
+      if (!known.some((r) => Number(r.id) === id)) return res.status(404).json({ error: 'Not found' });
+      const k = tagMatchKey(t.label);
+      const dup = known.find((r) => Number(r.id) !== id && tagMatchKey(r.label) === k);
+      if (dup) return res.status(409).json({ error: 'Tag already exists', existing: dup.label });
+      await executeSQL('UPDATE tags SET label = ?, slug = ? WHERE id = ?', [t.label, t.slug, id]);
+      return res.json({ id, slug: t.slug, label: t.label });
+    } catch {
+      return res.status(500).json({ error: 'Server error' });
+    }
+  },
+
+  /** Admin : supprime un tag ; il disparaît des profils et des centres d'intérêt (suppression en cascade). */
+  adminRemove: async (req, res) => {
+    try {
+      const id = idOf(req.params.id);
+      if (!id) return res.status(400).json({ error: 'Invalid tag' });
+      const r = await executeSQL('DELETE FROM tags WHERE id = ?', [id]);
+      if (r && r.affectedRows === 0) return res.status(404).json({ error: 'Not found' });
+      return res.json({ success: true });
     } catch {
       return res.status(500).json({ error: 'Server error' });
     }

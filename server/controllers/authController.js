@@ -81,14 +81,26 @@ exports.register = async (req, res) => {
   }
 };
 
+const LOGIN_SPACES = ['client', 'provider', 'admin'];
+
 exports.login = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, space } = req.body;
     if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
     const user = await User.findByEmail(email);
     if (!user) return res.status(401).json({ error: 'Invalid credentials' });
     const match = await bcrypt.compare(password, user.password_hash);
     if (!match) return res.status(401).json({ error: 'Invalid credentials' });
+
+    // Chaque espace a sa page de connexion : un compte ne se connecte que sur la sienne.
+    // Contrôlé après le mot de passe (on ne révèle rien à un inconnu) et avant le code 2FA admin.
+    if (LOGIN_SPACES.includes(space) && roleString(user) !== space) {
+      return res.status(403).json({
+        error: 'This account belongs to another space',
+        code: 'WRONG_SPACE',
+        role: roleString(user),
+      });
+    }
 
     // Backfill legacy requests created before account linking:
     // if client_email matches this user and client_id is NULL, attach it now.
