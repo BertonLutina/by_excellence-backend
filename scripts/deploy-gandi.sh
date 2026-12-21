@@ -61,6 +61,22 @@ fi
 
 ssh "${SSH_OPTS[@]}" "$TARGET" "test -d '$GANDI_REMOTE_DIR'" || die "Dossier distant introuvable : $GANDI_REMOTE_DIR"
 
+# --- 2b. Double authentification admin : la clé doit déjà être sur le serveur ----
+# On lit seulement la LONGUEUR de la clé dans /private/env.sh, jamais sa valeur.
+say "Vérification de TWO_FACTOR_ENCRYPTION_KEY sur le serveur"
+KEYLEN="$(ssh "${SSH_OPTS[@]}" "$TARGET" 'for f in /private/env.sh /srv/data/web/vhosts/default/private/env.sh /lamp0/private/env.sh; do if [ -f "$f" ]; then . "$f" >/dev/null 2>&1; echo "${#TWO_FACTOR_ENCRYPTION_KEY}"; exit 0; fi; done; echo -1' 2>/dev/null || echo -1)"
+if [ "${KEYLEN:--1}" -ge 32 ] 2>/dev/null; then
+  echo "TWO_FACTOR_ENCRYPTION_KEY présente ($KEYLEN caractères)."
+else
+  printf '\033[1;33mATTENTION : TWO_FACTOR_ENCRYPTION_KEY absente ou < 32 caractères dans /private/env.sh.\033[0m\n'
+  echo "Sans elle, la double authentification des administrateurs reste DÉSACTIVÉE (connexion par mot de passe seul)."
+  echo "Ajoute dans /private/env.sh :  export TWO_FACTOR_ENCRYPTION_KEY=\"<32+ caractères aléatoires>\"  (ne jamais la changer ensuite)."
+  if [ "$DRY" = 0 ] && [ "$YES" = 0 ]; then
+    read -r -p "Continuer quand même ? [o/N] " ans2
+    [[ "$ans2" =~ ^[oOyY]$ ]] || die "Annulé : ajoute d'abord la clé."
+  fi
+fi
+
 # --- 3. Back-end -------------------------------------------------------------
 say "Envoi du back-end"
 cd "$BACKEND_DIR"

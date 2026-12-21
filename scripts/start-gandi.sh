@@ -46,4 +46,10 @@ elif [ -n "${GANDI:-}" ] || [ "${NODE_ENV:-}" = "production" ]; then
   exit 1
 fi
 
+# Double authentification admin : la clé doit être dans l'environnement (>= 32 caractères), sinon elle est désactivée.
+if [ "${#TWO_FACTOR_ENCRYPTION_KEY}" -lt 32 ]; then
+  echo "[start] ATTENTION : TWO_FACTOR_ENCRYPTION_KEY absente ou < 32 caractères dans l'environnement : la double authentification admin est DÉSACTIVÉE." >&2
+  echo "[start] Ajoute-la dans /private/env.sh (export TWO_FACTOR_ENCRYPTION_KEY=\"...\", 32+ caractères aléatoires, ne jamais la changer ensuite)." >&2
+fi
+
 exec node server.js

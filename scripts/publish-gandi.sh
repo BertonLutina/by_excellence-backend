@@ -101,6 +101,10 @@ if [[ "$DO_PUSH" -eq 0 ]]; then
   exit 0
 fi
 
+echo
+echo "Rappel : la double authentification admin exige TWO_FACTOR_ENCRYPTION_KEY (32+ caractères) dans /private/env.sh sur Gandi."
+echo "Elle n'est jamais envoyée par ce script (secret) : à ajouter par FTP si ce n'est pas déjà fait."
+
 NAME="$(git -C "$ROOT" log -1 --format='%an')"
 EMAIL="$(git -C "$ROOT" log -1 --format='%ae')"
 [ -d "$DEST/.git" ] || git -C "$DEST" init -b master
@@ -118,3 +122,4 @@ git -C "$DEST" push -u gandi master
 echo "Déploiement de default.git sur Gandi..."
 ssh -o BatchMode=yes "${SSH_EXTRA[@]}" "$GANDI_SSH" 'deploy default.git'
 echo "Terminé. Vérifie /tmp/byex-backend-startup.log : « provider_team_members table ready »."
+echo "Si tu y vois « TWO_FACTOR_ENCRYPTION_KEY absente… », la double authentification admin n'est pas active : ajoute la clé dans /private/env.sh puis redémarre." 
