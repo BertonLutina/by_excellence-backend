@@ -698,6 +698,27 @@ async function ensureTagsTables() {
   }
 }
 
+/** Fréquentation : une ligne par page vue, visiteur anonyme (hash quotidien), aucune donnée personnelle. */
+async function ensurePageViewsTable() {
+  try {
+    await executeSQL(`
+      CREATE TABLE IF NOT EXISTS \`page_views\` (
+        \`id\` BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        \`day\` DATE NOT NULL,
+        \`visitor\` CHAR(16) NOT NULL,
+        \`path\` VARCHAR(120) NOT NULL,
+        \`referrer\` VARCHAR(100) NOT NULL DEFAULT '',
+        \`device\` VARCHAR(10) NOT NULL DEFAULT 'desktop',
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX \`idx_page_views_day\` (\`day\`, \`visitor\`),
+        INDEX \`idx_page_views_path\` (\`day\`, \`path\`)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+  } catch (e) {
+    console.warn('[startup] ensurePageViewsTable:', e.message);
+  }
+}
+
 async function ensureProviderPostsTables() {
   try {
     await executeSQL(`
@@ -766,6 +787,7 @@ async function runStartupTasks() {
   await ensureProviderPostsTables();
   await ensureEventReviewsTables();
   await ensureTagsTables();
+  await ensurePageViewsTable();
   await runMigrations();
   await ensureSocialReelsJsonColumn();
   await runEnumWideningMigrations();

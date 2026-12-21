@@ -150,6 +150,7 @@ mountSafe('/api/notifications', './server/routes/notifications');
 mountSafe('/api/realtime', './server/routes/realtime');
 mountSafe('/api/public', './server/routes/public');
 mountSafe('/api/support', './server/routes/support');
+mountSafe('/api/analytics', './server/routes/analytics');
 trace('routes mounted');
 
 const publicDir = path.join(__dirname, 'public');
@@ -159,6 +160,12 @@ app.use('/uploads', require('express').static(uploadsDir));
 trace(`public static: ${publicDir} (URLs /public/...); uploads alias: ${uploadsDir}`);
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: new Date().toISOString() }));
+
+// SEO : robots.txt et sitemap.xml générés (domaine = FRONTEND_ORIGIN), avant les fichiers statiques.
+const { buildRobots, buildSitemap } = require('./server/utils/seoFiles');
+const { FRONTEND_ORIGIN: SEO_ORIGIN } = require('./constants/constant');
+app.get('/robots.txt', (req, res) => res.type('text/plain').send(buildRobots(SEO_ORIGIN)));
+app.get('/sitemap.xml', (req, res) => res.type('application/xml').send(buildSitemap(SEO_ORIGIN)));
 
 app.use(express.static(path.join(__dirname, 'build')));
 

@@ -823,3 +823,16 @@ CREATE TABLE IF NOT EXISTS post_comments (
     CONSTRAINT fk_comment_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     INDEX idx_comment_post (post_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Fréquentation du site (visiteur anonyme = hash quotidien, aucune donnée personnelle)
+CREATE TABLE IF NOT EXISTS page_views (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    day DATE NOT NULL,
+    visitor CHAR(16) NOT NULL,
+    path VARCHAR(120) NOT NULL,
+    referrer VARCHAR(100) NOT NULL DEFAULT '',
+    device VARCHAR(10) NOT NULL DEFAULT 'desktop',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_page_views_day (day, visitor),
+    INDEX idx_page_views_path (day, path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
