@@ -115,3 +115,38 @@ test('recherche : filtre par tag et classement', () => {
   assert.equal(searchProviders(list, { query: 'baptême' }).length, 1);
   assert.equal(searchProviders(list, { tags: ['inconnu'] }).length, 0);
 });
+
+const { tagMatchKey } = require('../utils/tags');
+
+test('tagMatchKey : casse, accents, tirets et pluriel désignent le même tag', () => {
+  assert.equal(tagMatchKey('Mariage'), tagMatchKey('  mariages '));
+  assert.equal(tagMatchKey('Wedding planner'), tagMatchKey('weddingplanner'));
+  assert.equal(tagMatchKey('Fête'), tagMatchKey('fete'));
+  assert.notEqual(tagMatchKey('Mariage'), tagMatchKey('Baptême'));
+  assert.equal(tagMatchKey('x'), '');
+});
+
+test('setProviderTags : un tag qui existe déjà (même au pluriel ou sans accent) est réutilisé, jamais recréé', async () => {
+  setup((sql, params) => {
+    if (sql === 'SELECT id, slug, label FROM tags LIMIT 20000') return [{ id: 5, slug: 'mariage', label: 'Mariage' }, { id: 6, slug: 'fete', label: 'Fête' }];
+    if (sql.startsWith('SELECT id, slug, label FROM tags WHERE slug IN')) return params.map((s, i) => ({ id: 100 + i, slug: s, label: s }));
+    return undefined;
+  });
+  const res = mkRes();
+  await ctrl.setProviderTags({ user: { id: 7, role: 'provider' }, body: { tags: ['mariages', 'fete', 'Nouveauté DJ', 'MARIAGE'] } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.items.map((t) => t.label), ['Mariage', 'Fête', 'nouveaute-dj']);
+  const inserts = calls.filter((c) => c.sql.startsWith('INSERT IGNORE INTO tags'));
+  assert.equal(inserts.length, 1);
+  assert.deepEqual(inserts[0].params.slice(0, 2), ['nouveaute-dj', 'Nouveauté DJ']);
+  const links = calls.filter((c) => c.sql.startsWith('INSERT IGNORE INTO provider_tags'));
+  assert.deepEqual(links.map((c) => c.params[1]).sort((a, b) => a - b), [5, 6, 100]);
+});
+
+test('suggest : renvoie le tag existant à réutiliser (exact) pour ce qui est tapé', async () => {
+  setup((sql) => (sql.startsWith('SELECT t.label, COUNT(pt.provider_id)') ? [{ label: 'Mariage', n: 9 }, { label: 'Mariage civil', n: 2 }] : undefined));
+  const res = mkRes();
+  await ctrl.suggest({ query: { q: 'mariages' } }, res);
+  assert.equal(res.body.exact, 'Mariage');
+  assert.equal(res.body.items[0], 'Mariage');
+});

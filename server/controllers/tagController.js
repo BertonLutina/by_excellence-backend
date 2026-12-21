@@ -1,19 +1,53 @@
 const { executeSQL } = require('../db/db');
 const { isAdmin, providerIdForUser } = require('../utils/entityAccess');
-const { normalizeTagList, normalizeTag, MAX_TAGS_PER_PROVIDER, MAX_INTERESTS } = require('../utils/tags');
+const { normalizeTagList, normalizeTag, tagMatchKey, MAX_TAGS_PER_PROVIDER, MAX_INTERESTS } = require('../utils/tags');
 const { presetTagsFor, allPresetTags, PROFESSION_TAGS, GENERAL_TAGS } = require('../constants/presetTags');
 
 const rows = (r) => (Array.isArray(r) ? r : []);
 
-/** Crée les tags manquants (INSERT IGNORE sur le slug unique) et renvoie leurs ids. */
+/**
+ * Renvoie les tags (id, slug, label) pour la liste demandée, SANS jamais recréer un tag qui existe déjà :
+ * un libellé qui ne diffère d'un tag existant que par la casse, les accents, les tirets ou un « s » final
+ * reprend le tag existant (avec son libellé d'origine). Seuls les vrais nouveaux tags sont insérés.
+ */
 async function upsertTags(list, presetLabels = new Set()) {
   if (!list.length) return [];
-  for (const t of list) {
-    await executeSQL('INSERT IGNORE INTO tags (slug, label, is_preset) VALUES (?, ?, ?)', [t.slug, t.label, presetLabels.has(t.label) ? 1 : 0]);
+  const existing = new Map(); // clé de rapprochement -> ligne
+  const known = rows(await executeSQL('SELECT id, slug, label FROM tags LIMIT 20000'));
+  for (const r of known) {
+    const k = tagMatchKey(r.label);
+    if (k && !existing.has(k)) existing.set(k, r);
   }
-  const slugs = list.map((t) => t.slug);
-  const found = rows(await executeSQL(`SELECT id, slug, label FROM tags WHERE slug IN (${slugs.map(() => '?').join(',')})`, slugs));
-  return found;
+
+  const result = []; // dans l'ordre demandé, sans doublon
+  const seenIds = new Set();
+  const toCreate = [];
+  const slots = [];
+  for (const t of list) {
+    const k = tagMatchKey(t.label);
+    const hit = existing.get(k);
+    if (hit) { slots.push({ row: hit }); continue; }
+    // Deux libellés proches dans la même demande : on ne crée qu'un seul tag.
+    const pending = toCreate.find((c) => tagMatchKey(c.label) === k);
+    if (pending) { slots.push({ pending }); continue; }
+    toCreate.push(t);
+    slots.push({ pending: t });
+  }
+
+  let created = [];
+  if (toCreate.length) {
+    for (const t of toCreate) {
+      await executeSQL('INSERT IGNORE INTO tags (slug, label, is_preset) VALUES (?, ?, ?)', [t.slug, t.label, presetLabels.has(t.label) ? 1 : 0]);
+    }
+    const slugs = toCreate.map((t) => t.slug);
+    created = rows(await executeSQL(`SELECT id, slug, label FROM tags WHERE slug IN (${slugs.map(() => '?').join(',')})`, slugs));
+  }
+  const bySlug = new Map(created.map((r) => [r.slug, r]));
+  for (const slot of slots) {
+    const row = slot.row || bySlug.get(slot.pending.slug);
+    if (row && !seenIds.has(row.id)) { seenIds.add(row.id); result.push(row); }
+  }
+  return result;
 }
 
 async function tagsOfProviders(ids) {
@@ -53,19 +87,21 @@ module.exports = {
     try {
       const profession = String(req.query.profession || '').slice(0, 150);
       const q = String(req.query.q || '').trim().slice(0, 40);
-      const norm = normalizeTag(q)?.slug || '';
+      const mk = tagMatchKey(q);
       let items = profession ? presetTagsFor(profession) : allPresetTags();
-      if (norm) items = items.filter((l) => (normalizeTag(l)?.slug || '').includes(norm));
+      if (mk) items = items.filter((l) => tagMatchKey(l).includes(mk));
       let popular = [];
       try {
-        popular = rows(await executeSQL(
-          `SELECT t.label, COUNT(pt.provider_id) AS n FROM tags t JOIN provider_tags pt ON pt.tag_id = t.id
-            ${norm ? 'WHERE t.slug LIKE ?' : ''} GROUP BY t.id ORDER BY n DESC, t.label LIMIT 20`,
-          norm ? [`%${norm}%`] : [],
-        )).map((r) => r.label);
+        const all = rows(await executeSQL(
+          `SELECT t.label, COUNT(pt.provider_id) AS n FROM tags t LEFT JOIN provider_tags pt ON pt.tag_id = t.id
+            GROUP BY t.id ORDER BY n DESC, t.label LIMIT 5000`,
+        ));
+        popular = all.map((r) => r.label).filter((l) => !mk || tagMatchKey(l).includes(mk));
       } catch { /* table pas encore créée */ }
-      const merged = [...new Set([...items, ...popular])].slice(0, 40);
-      return res.json({ items: merged });
+      // `exact` : le tag qui existe déjà et correspond à ce qui est tapé (casse, accents, pluriel) — à réutiliser, pas à recréer.
+      const exact = mk ? [...popular, ...items].find((l) => tagMatchKey(l) === mk) || null : null;
+      const merged = [...new Set([...(exact ? [exact] : []), ...popular.slice(0, 20), ...items])].slice(0, 40);
+      return res.json({ items: merged, exact });
     } catch {
       return res.status(500).json({ error: 'Server error' });
     }

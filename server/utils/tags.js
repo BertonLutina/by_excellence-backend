@@ -23,6 +23,18 @@ function normalizeTag(raw) {
   return { label, slug };
 }
 
+/**
+ * Clé de rapprochement : deux libellés qui ne diffèrent que par la casse, les accents, les espaces/tirets
+ * ou un « s » final désignent le même tag ("Mariage", "mariages", "mariage-s", "Wedding planner", "weddingplanner").
+ */
+function tagMatchKey(raw) {
+  const t = normalizeTag(typeof raw === 'object' && raw ? raw.label : raw);
+  if (!t) return '';
+  let k = t.slug.replace(/-/g, '');
+  if (k.length > 3 && k.endsWith('s')) k = k.slice(0, -1);
+  return k;
+}
+
 /** Liste brute → tags uniques (par slug), au plus `max`. */
 function normalizeTagList(input, max = MAX_TAGS_PER_PROVIDER) {
   if (!Array.isArray(input)) return [];
@@ -38,4 +50,4 @@ function normalizeTagList(input, max = MAX_TAGS_PER_PROVIDER) {
   return out;
 }
 
-module.exports = { normalizeTag, normalizeTagList, MAX_TAGS_PER_PROVIDER, MAX_INTERESTS, MAX_LABEL };
+module.exports = { normalizeTag, normalizeTagList, tagMatchKey, MAX_TAGS_PER_PROVIDER, MAX_INTERESTS, MAX_LABEL };
