@@ -10,6 +10,9 @@ const { requireAdminPermission } = require('../middleware/adminPermission');
 router.get('/search', ctrl.search);
 router.get('/:id/partnerships', partnershipCtrl.listPublicForProvider);
 
+router.post('/remind-profile', authenticate, requireRole('admin'), requireAdminPermission('providers'), ctrl.remindProfileBulk);
+router.post('/:id/remind-profile', authenticate, requireRole('admin'), requireAdminPermission('providers'), ctrl.remindProfile);
+
 router.use('/', createEntityRouter(ctrl, { publicGet: true }));
 router.put('/:id/status', authenticate, requireRole('admin'), requireAdminPermission('providers'), ctrl.updateStatus);
 router.put('/:id/verified', authenticate, requireRole('admin'), requireAdminPermission('providers'), ctrl.updateVerified);

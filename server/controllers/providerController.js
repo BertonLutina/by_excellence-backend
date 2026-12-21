@@ -12,6 +12,7 @@ const {
 const { isValidPremiumCommissionPercent } = require('../utils/commission');
 const { assertProviderCanBeActivated } = require('../utils/providerTaxIds');
 const { sendProviderVatReminder } = require('../services/providerVatReminderService');
+const profileReminder = require('../services/providerProfileReminderService');
 const { syncTeamWithStructure } = require('../services/providerTeamService');
 
 const ACTIVITY_TYPES = new Set(['service', 'goods', 'both']);
@@ -379,6 +380,25 @@ module.exports = {
       return res.json({ success: true, emailed: out.emailed, missing: out.missing });
     } catch (err) {
       return res.status(500).json({ error: err.message });
+    }
+  },
+
+  /** « Finalisez votre profil » : un prestataire (clic explicite, sans délai) ou tous les profils incomplets. */
+  remindProfile: async (req, res) => {
+    try {
+      const out = await profileReminder.sendProfileReminder(req.params.id, { force: true });
+      if (!out.ok) return res.status(out.code || 500).json({ error: out.error, complete: !!out.complete });
+      return res.json({ success: true, emailed: true, missing: out.missing });
+    } catch {
+      return res.status(502).json({ error: 'Email could not be sent' });
+    }
+  },
+
+  remindProfileBulk: async (_req, res) => {
+    try {
+      return res.json(await profileReminder.sendBulkProfileReminders());
+    } catch {
+      return res.status(500).json({ error: 'Server error' });
     }
   },
 
