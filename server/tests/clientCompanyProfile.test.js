@@ -51,3 +51,13 @@ test('la photo doit venir de notre envoi de fichiers', async () => {
   assert.equal((await update('https://cdn.example.test/a.png')).statusCode, 200);
   assert.deepEqual(patches.map((p) => p.photo_url), ['/uploads/a.png', 'https://cdn.example.test/a.png']);
 });
+
+test('photo de profil : nos envois (relatifs, http derrière le proxy, https) sont acceptés ; le reste refusé', () => {
+  const { isAllowedPhotoUrl } = require('../utils/clientProfile');
+  for (const ok of ['/uploads/a-1.jpg', '/public/uploads/file-123.jpg', 'http://byexcellence-as.com/public/uploads/file-1.jpg', 'https://byexcellence-as.com/public/uploads/file-1.jpg', 'https://cdn.example.com/a.png']) {
+    assert.equal(isAllowedPhotoUrl(ok), true, ok);
+  }
+  for (const bad of ['http://evil.example/a.png', 'javascript:alert(1)', '/uploads/../etc/passwd', 'https://x.com/a b.png', '', 'data:image/png;base64,AAA', 'http://x.com/public/uploads/../a.jpg']) {
+    assert.equal(isAllowedPhotoUrl(bad), false, bad);
+  }
+});

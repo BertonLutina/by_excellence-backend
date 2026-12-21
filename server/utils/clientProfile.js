@@ -13,9 +13,15 @@ function companyPatch(body = {}) {
   return patch;
 }
 
-/** Only a file we stored: a local upload or an https address. */
+/**
+ * Seulement un fichier que nous avons stocké (/uploads/… ou /public/uploads/…, avec ou sans domaine, http ou https)
+ * ou une adresse https. Les envois mobiles renvoient l'URL publique du serveur, parfois en http derrière le proxy.
+ */
 function isAllowedPhotoUrl(url) {
-  return /^(\/uploads\/[\w./-]+|https:\/\/[^\s"'<>]+)$/.test(url) && !url.includes('..') && url.length <= 500;
+  if (typeof url !== 'string' || url.length > 500 || url.includes('..')) return false;
+  if (/^(\/public)?\/uploads\/[\w.%/-]+$/.test(url)) return true;
+  if (/^https?:\/\/[^\s"'<>/]+\/public\/uploads\/[\w.%-]+$/.test(url)) return true;
+  return /^https:\/\/[^\s"'<>]+$/.test(url);
 }
 
 module.exports = { companyPatch, isAllowedPhotoUrl };
