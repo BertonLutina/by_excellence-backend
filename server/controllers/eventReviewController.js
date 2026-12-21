@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const { executeSQL } = require('../db/db');
 const { isAdmin, providerIdForUser } = require('../utils/entityAccess');
 const { aggregateRating } = require('../utils/ratingAggregate');
+const { reviewWindow, MAX_GUEST_REVIEWS_PER_MISSION } = require('../utils/eventReviewPolicy');
+const { ownedRequestSql } = require('../utils/requestClient');
 
 /** Statuts d'une mission réellement engagée : seuls ceux-là ont un QR d'avis. */
 const MISSION_STATUSES = ['deposit_paid', 'date_confirmed', 'final_payment_pending', 'completed'];
@@ -86,7 +88,10 @@ module.exports = {
       const link = await linkByToken(req.params.token);
       if (!link) return res.status(404).json({ error: 'Not found' });
       const mine = first(await executeSQL('SELECT rating, comment FROM event_reviews WHERE request_id = ? AND user_id = ? LIMIT 1', [link.request_id, req.user.id]));
+      const win = reviewWindow(link.event_date);
       return res.json({
+        window: win.state,
+        opens_on: win.opensOn,
         provider: { id: link.provider_id, name: link.provider_name, photo_url: link.provider_photo },
         event: { type: link.event_type, date: link.event_date, location: link.event_location },
         reviewed: !!mine,
@@ -111,7 +116,18 @@ module.exports = {
       if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ error: 'rating must be an integer between 1 and 5' });
       const comment = cleanComment(req.body?.comment);
 
-      const who = first(await executeSQL('SELECT full_name FROM users WHERE id = ? LIMIT 1', [req.user.id]));
+      // Pas avant le jour de l'événement, ni plus de 14 jours après.
+      const win = reviewWindow(link.event_date);
+      if (win.state !== 'open') return res.status(409).json({ error: 'Review window closed', reason: win.state === 'too_early' ? 'too_early' : 'expired', opens_on: win.opensOn });
+
+      const who = first(await executeSQL('SELECT full_name, is_email_verified FROM users WHERE id = ? LIMIT 1', [req.user.id]));
+      // Un compte jetable ne suffit pas : l'adresse email doit être vérifiée.
+      if (!who || !Number(who.is_email_verified)) return res.status(403).json({ error: 'Email not verified', reason: 'email_not_verified' });
+      // Le client qui a réservé note la prestation depuis sa demande (avis « client vérifié »), pas via le QR.
+      const owner = first(await executeSQL(`SELECT 1 AS ok FROM service_requests r WHERE r.id = ? AND ${ownedRequestSql('r')} LIMIT 1`, [link.request_id, req.user.id]));
+      if (owner) return res.status(403).json({ error: 'Use the booking review', reason: 'use_booking_review' });
+      const count = first(await executeSQL('SELECT COUNT(*) AS n FROM event_reviews WHERE request_id = ?', [link.request_id]));
+      if (Number(count?.n || 0) >= MAX_GUEST_REVIEWS_PER_MISSION) return res.status(409).json({ error: 'Too many reviews for this mission', reason: 'too_many' });
       try {
         await executeSQL(
           'INSERT INTO event_reviews (request_id, provider_id, user_id, author_name, rating, comment) VALUES (?, ?, ?, ?, ?, ?)',
@@ -137,8 +153,8 @@ module.exports = {
         executeSQL('SELECT id, rating, comment, provider_response, created_at FROM reviews WHERE provider_id = ? ORDER BY id DESC LIMIT 50', [pid]),
       ]);
       const items = [
-        ...(guests || []).map((r) => ({ id: `g${r.id}`, author: r.author_name || 'Invité', rating: Number(r.rating), comment: r.comment || '', response: null, created_at: r.created_at, source: 'guest' })),
-        ...(booked || []).map((r) => ({ id: `b${r.id}`, author: 'Client vérifié', rating: Number(r.rating), comment: r.comment || '', response: r.provider_response || null, created_at: r.created_at, source: 'booking' })),
+        ...(guests || []).map((r) => ({ id: `g${r.id}`, kind: 'guest', author: r.author_name || 'Invité', rating: Number(r.rating), comment: r.comment || '', response: null, created_at: r.created_at, source: 'guest' })),
+        ...(booked || []).map((r) => ({ id: `b${r.id}`, kind: 'client', author: 'Client vérifié', rating: Number(r.rating), comment: r.comment || '', response: r.provider_response || null, created_at: r.created_at, source: 'booking' })),
       ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 50);
       const { rating, review_count } = aggregateRating(items);
       return res.json({ rating, count: review_count, items });

@@ -83,13 +83,13 @@ test('submit : jeton invalide, note hors limites, doublon, succès', async () =>
 
   setup((sql) => {
     if (sql.startsWith('INSERT INTO event_reviews')) { const e = new Error('dup'); e.code = 'ER_DUP_ENTRY'; throw e; }
-    if (sql.startsWith('SELECT full_name')) return [{ full_name: 'Marie Dupont' }];
+    if (sql.startsWith('SELECT full_name')) return [{ full_name: 'Marie Dupont', is_email_verified: 1 }];
   });
   res = mkRes();
   await ctrl.submit({ user: CLIENT, params: { token: TOKEN }, body: { rating: 4 } }, res);
   assert.equal(res.statusCode, 409);
 
-  setup((sql) => (sql.startsWith('SELECT full_name') ? [{ full_name: 'Marie Dupont' }] : undefined));
+  setup((sql) => (sql.startsWith('SELECT full_name') ? [{ full_name: 'Marie Dupont', is_email_verified: 1 }] : undefined));
   res = mkRes();
   await ctrl.submit({ user: CLIENT, params: { token: TOKEN }, body: { rating: 5, comment: '  Superbe\u0000 soirée  ' } }, res);
   assert.equal(res.statusCode, 201);
@@ -118,4 +118,51 @@ test('listForProvider : noms courts, note agrégée, id invalide refusé', async
   res = mkRes();
   await ctrl.listForProvider({ params: { providerId: '1 OR 1=1' } }, res);
   assert.equal(res.statusCode, 400);
+});
+
+const days = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+const linkRow = (date) => ({ request_id: 5, provider_id: 70, status: 'date_confirmed', provider_name: 'Mufi', event_date: date });
+const okUser = (sql) => (sql.startsWith('SELECT full_name') ? [{ full_name: 'Marie Dupont', is_email_verified: 1 }] : undefined);
+
+test('submit : refusé avant le jour de l\'événement et après 14 jours', async () => {
+  for (const [date, reason] of [[days(5), 'too_early'], [days(-20), 'expired']]) {
+    setup((sql) => (sql.includes('FROM review_links l') ? [linkRow(date)] : okUser(sql)));
+    const res = mkRes();
+    await ctrl.submit({ user: CLIENT, params: { token: TOKEN }, body: { rating: 5 } }, res);
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.body.reason, reason);
+    assert.ok(!calls.some((c) => c.sql.startsWith('INSERT INTO event_reviews')));
+  }
+  setup((sql) => (sql.includes('FROM review_links l') ? [linkRow(days(-3))] : okUser(sql)));
+  const res = mkRes();
+  await ctrl.submit({ user: CLIENT, params: { token: TOKEN }, body: { rating: 5 } }, res);
+  assert.equal(res.statusCode, 201);
+});
+
+test('submit : email non vérifié refusé, client réservataire renvoyé vers son avis, plafond par mission', async () => {
+  setup((sql) => (sql.startsWith('SELECT full_name') ? [{ full_name: 'Jetable', is_email_verified: 0 }] : undefined));
+  let res = mkRes();
+  await ctrl.submit({ user: CLIENT, params: { token: TOKEN }, body: { rating: 5 } }, res);
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.reason, 'email_not_verified');
+
+  setup((sql) => (sql.includes('AS ok FROM service_requests') ? [{ ok: 1 }] : okUser(sql)));
+  res = mkRes();
+  await ctrl.submit({ user: CLIENT, params: { token: TOKEN }, body: { rating: 5 } }, res);
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.reason, 'use_booking_review');
+
+  setup((sql) => (sql.includes('COUNT(*) AS n FROM event_reviews') ? [{ n: 40 }] : okUser(sql)));
+  res = mkRes();
+  await ctrl.submit({ user: CLIENT, params: { token: TOKEN }, body: { rating: 5 } }, res);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.reason, 'too_many');
+});
+
+test('getLink : indique la fenêtre d\'avis', async () => {
+  setup((sql) => (sql.includes('FROM review_links l') ? [linkRow(days(5))] : undefined));
+  const res = mkRes();
+  await ctrl.getLink({ user: CLIENT, params: { token: TOKEN } }, res);
+  assert.equal(res.body.window, 'too_early');
+  assert.ok(res.body.opens_on);
 });

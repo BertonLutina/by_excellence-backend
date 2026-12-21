@@ -213,6 +213,9 @@ runStartupTasks()
     sendPaymentReminders()
       .then((r) => trace(`[cron] payment reminders: ${JSON.stringify(r)}`))
       .catch((e) => trace(`[cron] payment reminders error: ${e.message}`));
+    require('./server/services/reviewReminderService').sendReviewReminders()
+      .then((r) => trace(`[cron] review reminders: ${JSON.stringify(r)}`))
+      .catch((e) => trace(`[cron] review reminders error: ${e.message}`));
     setTimeout(runAndReschedule, 24 * 60 * 60 * 1000);
   }
 
